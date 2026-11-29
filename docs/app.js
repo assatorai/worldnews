@@ -2,8 +2,8 @@
  * (수집·같은 사건 묶기·한국어 번역은 서버 쪽 collector/collect.py 가 처리) */
 'use strict';
 
-const REGIONS = {us: '미국', jp: '일본', eu: '유럽', cn: '중국', me: '중동'};
-const S = {region: 'us', cats: new Set(), breaking: false};
+const REGIONS = {kr: '한국', us: '미국', jp: '일본', eu: '유럽', cn: '중국', me: '중동', ai: 'AI 기업'};
+const S = {region: 'kr', cats: new Set(), breaking: false};
 const cache = {};          // region -> {data, at}
 const openKeys = new Set(); // 펼쳐 둔 '같은 소식' 목록 (새로고침해도 유지)
 try { const r = localStorage.getItem('region'); if (r && REGIONS[r]) S.region = r; } catch (e) { /* 무시 */ }
@@ -18,7 +18,13 @@ function ago(t) {
   const h = Math.floor(m / 60); return h < 24 ? h + '시간 전' : Math.floor(h / 24) + '일 전';
 }
 
-const FLAGS = {us: '🇺🇸', jp: '🇯🇵', eu: '🇪🇺', cn: '🇨🇳', me: '🌙'};
+const FLAGS = {kr: '🇰🇷', us: '🇺🇸', jp: '🇯🇵', eu: '🇪🇺', cn: '🇨🇳', me: '🌙', ai: '🤖'};
+// AI 기업 탭에서만 '기업 발표' 분야 버튼을 보여줌
+function markAiView() {
+  const on = !S.breaking && S.region === 'ai';
+  document.body.classList.toggle('ai-view', on);
+  if (!on && S.cats.delete('기업 발표')) document.querySelector('[data-c="기업 발표"]').classList.remove('on');
+}
 // 지금 보는 화면의 데이터 이름: 속보만이면 전 지역 속보(breaking), 아니면 지역
 const viewKey = () => S.breaking ? 'breaking' : S.region;
 
@@ -49,9 +55,10 @@ function render(d) {
   $('#meta').textContent = `${where} · 매체 ${d.ok}/${d.total} · 최신 ${st.length}개 사건 · ${ago(upd)} 업데이트` +
     (d.translation_paused ? ' · 일부 번역 대기 중' : '');
   document.body.classList.toggle('all-regions', S.breaking);
+  markAiView();
   if (!st.length) { $('#list').innerHTML = '<div class="empty">해당 조건의 기사가 없습니다.</div>'; return; }
   let footer;
-  if (S.breaking) footer = '미국·일본·유럽·중국·중동의 속보(속보 표시 또는 3개 이상 매체 보도)를 모아 최신순으로<br>지역별로 보려면 🔴 속보만을 끄거나 지역 버튼을 누르세요';
+  if (S.breaking) footer = '한국·미국·일본·유럽·중국·중동의 속보(속보 표시 또는 3개 이상 매체 보도)를 모아 최신순으로<br>지역별로 보려면 🔴 속보만을 끄거나 지역 버튼을 누르세요';
   else {
     const i = REG_ORDER.indexOf(S.region), prev = REG_ORDER[i - 1], next = REG_ORDER[i + 1];
     footer = `${prev ? '← ' + REGIONS[prev] : ''}${prev && next ? ' · ' : ''}${next ? REGIONS[next] + ' →' : ''}<br>좌우로 밀어서 다른 지역 보기`;
@@ -88,6 +95,7 @@ document.addEventListener('toggle', e => {
 function switchRegion(r, dir) {
   if (!REGIONS[r] || r === S.region) return;
   S.region = r;
+  markAiView();
   try { localStorage.setItem('region', S.region); } catch (x) { /* 무시 */ }
   document.querySelectorAll('#regions .chip').forEach(x => {
     x.classList.toggle('on', x.dataset.r === r);
@@ -124,6 +132,7 @@ function setBreaking(on) {
   S.breaking = on;
   $('#breaking').classList.toggle('on', on);
   document.body.classList.toggle('all-regions', on);
+  markAiView();
   window.scrollTo(0, 0);
 }
 
@@ -246,6 +255,7 @@ $('#setup').addEventListener('close', () => {
   }
 });
 document.querySelectorAll('#regions .chip').forEach(x => x.classList.toggle('on', x.dataset.r === S.region));
+markAiView();
 setInterval(() => { if (!document.hidden) load(true); }, 3 * 60e3);
 document.addEventListener('visibilitychange', () => { if (!document.hidden) load(false); });
 load(false);

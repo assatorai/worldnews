@@ -85,6 +85,8 @@ summary::-webkit-details-marker{display:none}
 /* 전 지역 속보 화면: 지역 버튼은 흐리게 (누르면 그 지역으로 이동) */
 body.all-regions #regions .chip{opacity:.55}
 body.all-regions #regions .chip.on{background:var(--chip);color:inherit}
+.ai-only{display:none}
+body.ai-view .ai-only{display:inline-block}
 .more{grid-column:1/-1;text-align:center;color:var(--muted);font-size:13px;padding:16px 0}
 .orig{display:none;color:var(--muted);font-size:12.5px;margin-top:2px;overflow-wrap:anywhere}
 body.show-orig .orig{display:block}
@@ -102,11 +104,13 @@ body.show-orig .orig{display:block}
   </div>
   <div class="rows">
     <div class="row" id="regions">
-      <button class="chip on" data-r="us">🇺🇸 미국</button>
+      <button class="chip on" data-r="kr">🇰🇷 한국</button>
+      <button class="chip" data-r="us">🇺🇸 미국</button>
       <button class="chip" data-r="jp">🇯🇵 일본</button>
       <button class="chip" data-r="eu">🇪🇺 유럽</button>
       <button class="chip" data-r="cn">🇨🇳 중국</button>
       <button class="chip" data-r="me">🌙 중동</button>
+      <button class="chip" data-r="ai">🤖 AI 기업</button>
     </div>
     <div class="row" id="filters">
       <button class="chip hot" id="breaking">🔴 전 지역 속보</button>
@@ -114,6 +118,7 @@ body.show-orig .orig{display:block}
       <button class="chip" data-c="신문·통신">신문·통신</button>
       <button class="chip" data-c="정부">정부</button>
       <button class="chip" data-c="소셜">소셜</button>
+      <button class="chip ai-only" data-c="기업 발표">기업 발표</button>
       <button class="chip" id="orig">원문 보기</button>
     </div>
   </div>
@@ -142,6 +147,6 @@ body.show-orig .orig{display:block}
     </div>
   </form>
 </dialog>
-<script src="app.js?v=8"></script>
+<script src="app.js?v=9"></script>
 </body>
 </html>
