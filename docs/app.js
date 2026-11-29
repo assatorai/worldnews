@@ -58,6 +58,11 @@ const PAGE = 60;
 let view = [], shownCount = 0, lastViewKey = '';
 const sentinel = document.createElement('div');
 sentinel.className = 'more';
+sentinel.onclick = () => appendMore();   // 눌러도 더 보기
+// 화면 감지(IntersectionObserver)가 안 되는 환경 대비: 스크롤 위치로도 확인
+window.addEventListener('scroll', () => {
+  if (sentinel.isConnected && sentinel.getBoundingClientRect().top < innerHeight + 600) appendMore();
+}, {passive: true});
 const io = 'IntersectionObserver' in window ? new IntersectionObserver(es => { if (es.some(e => e.isIntersecting)) appendMore(); }, {rootMargin: '600px'}) : null;
 
 function appendMore() {
@@ -69,7 +74,7 @@ function appendMore() {
   if (shownCount < view.length) {
     sentinel.textContent = `아래로 내리면 더 보기 (${shownCount}/${view.length})`;
     $('#list').appendChild(sentinel);
-    if (io) io.observe(sentinel); else sentinel.onclick = appendMore;
+    if (io) io.observe(sentinel);
   }
 }
 
