@@ -80,6 +80,81 @@ $('#filters').onclick = e => {
   if (cache[S.region]) render(cache[S.region].data);
 };
 $('#refresh').onclick = () => load(true);
+
+// ───────── ⚡ 지금 수집: GitHub에 즉시 실행(workflow_dispatch) 요청 ─────────
+// 주소(아이디.github.io/저장소/)에서 저장소를 알아낸다
+const OWNER = location.hostname.endsWith('.github.io') ? location.hostname.split('.')[0] : 'assatorai';
+const REPO = location.hostname.endsWith('.github.io') ? (location.pathname.split('/')[1] || 'worldnews') : 'worldnews';
+const TOKEN_KEY = 'gh_dispatch_token';
+const getToken = () => { try { return localStorage.getItem(TOKEN_KEY) || ''; } catch (e) { return ''; } };
+const setToken = t => { try { t ? localStorage.setItem(TOKEN_KEY, t) : localStorage.removeItem(TOKEN_KEY); } catch (e) { /* 무시 */ } };
+let collecting = false;
+$('#repoName').textContent = `${OWNER}/${REPO}`;
+
+function note(msg) { $('#meta').textContent = msg; }
+
+async function collectNow() {
+  if (collecting) { note('⚡ 이미 수집 중입니다… 끝나면 자동으로 바뀝니다'); return; }
+  const token = getToken();
+  if (!token) { $('#tokenInput').value = ''; $('#setup').showModal(); return; }
+  collecting = true;
+  const btn = $('#collect');
+  btn.classList.add('running'); btn.textContent = '⚡ 수집 중…';
+  const before = cache[S.region] ? cache[S.region].data.updated : '';
+  try {
+    const r = await fetch(`https://api.github.com/repos/${OWNER}/${REPO}/actions/workflows/update.yml/dispatches`, {
+      method: 'POST',
+      headers: {'Authorization': 'Bearer ' + token, 'Accept': 'application/vnd.github+json',
+        'X-GitHub-Api-Version': '2022-11-28', 'Content-Type': 'application/json'},
+      body: JSON.stringify({ref: 'main'}),
+    });
+    if (r.status === 401 || r.status === 403 || r.status === 404) {
+      setToken('');
+      throw new Error(r.status === 401 ? '키가 맞지 않거나 만료되었습니다' : '키에 이 저장소의 Actions 쓰기 권한이 없습니다');
+    }
+    if (!r.ok) throw new Error('GitHub 응답 ' + r.status);
+    // 새 데이터가 올라올 때까지 15초마다 확인 (보통 1~3분, 최대 8분)
+    const t0 = Date.now();
+    while (Date.now() - t0 < 8 * 60e3) {
+      const sec = Math.round((Date.now() - t0) / 1000);
+      note(`⚡ GitHub에서 새로 수집·번역 중… ${sec}초 (보통 1~3분)`);
+      await new Promise(res => setTimeout(res, 15000));
+      try {
+        const d = await fetch(`data/${S.region}.json?t=${Date.now()}`, {cache: 'no-store'}).then(x => x.json());
+        if (d.updated && d.updated !== before) {
+          for (const k in cache) delete cache[k];          // 모든 지역 새로 받기
+          cache[S.region] = {data: d, at: Date.now()};
+          render(d);
+          note($('#meta').textContent + ' · ⚡ 방금 새로 수집됨');
+          return;
+        }
+      } catch (e) { /* 다음 확인 때 다시 */ }
+    }
+    note('⚡ 수집이 평소보다 오래 걸립니다. 잠시 후 ↻ 를 눌러 주세요.');
+  } catch (e) {
+    note('⚡ 지금 수집 실패: ' + e.message);
+    if (!getToken()) setTimeout(() => { $('#tokenInput').value = ''; $('#setup').showModal(); }, 600);
+  } finally {
+    collecting = false;
+    btn.classList.remove('running'); btn.textContent = '⚡ 지금 수집';
+  }
+}
+$('#collect').onclick = collectNow;
+// 버튼을 길게 누르면 키 설정 화면 (키 바꾸기·지우기)
+let pressTimer = 0;
+$('#collect').addEventListener('pointerdown', () => { pressTimer = setTimeout(() => { pressTimer = -1; $('#setup').showModal(); }, 700); });
+$('#collect').addEventListener('pointerup', () => clearTimeout(pressTimer));
+$('#collect').addEventListener('click', e => { if (pressTimer === -1) { e.stopImmediatePropagation(); pressTimer = 0; } }, true);
+$('#setup').addEventListener('close', () => {
+  const v = $('#setup').returnValue;
+  if (v === 'remove') { setToken(''); note('저장된 키를 지웠습니다.'); }
+  if (v === 'save') {
+    const t = $('#tokenInput').value.trim();
+    if (!/^(github_pat_|ghp_)[A-Za-z0-9_]{20,}$/.test(t)) { note('키 형식이 맞지 않습니다 (github_pat_로 시작해야 함). ⚡ 를 다시 눌러 주세요.'); return; }
+    setToken(t);
+    collectNow();
+  }
+});
 document.querySelectorAll('#regions .chip').forEach(x => x.classList.toggle('on', x.dataset.r === S.region));
 setInterval(() => { if (!document.hidden) load(true); }, 3 * 60e3);
 document.addEventListener('visibilitychange', () => { if (!document.hidden) load(false); });
