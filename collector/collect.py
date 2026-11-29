@@ -29,7 +29,8 @@ CACHE = os.path.join(ROOT, "collector", "cache", "translations.json")
 OUT = os.path.join(ROOT, "docs", "data")
 
 HOURS = 24            # 최근 24시간
-MAX_STORIES = 300     # 지역별 최대 사건 수
+NEWEST = 60           # 지역별로 남길 최신 사건 수
+IMPORTANT = 40        # 그 외에 남길 중요 사건(속보·3개 매체 이상) 수
 UA = "Mozilla/5.0 (Linux; Android 14) WorldNews/1.0"
 ACCEPT = "application/rss+xml, application/atom+xml, application/xml;q=0.9, text/xml;q=0.9, */*;q=0.8"
 TR_URL = "https://translate.googleapis.com/translate_a/single?client=gtx&dt=t&tl=ko&sl="
@@ -505,7 +506,11 @@ def main():
     tr = Translator()
     stories_by_region, used = {}, []
     for r, d in by_region.items():
-        stories = cluster(d["items"])[:MAX_STORIES]
+        # 화면은 최대 30개만 보여주므로: 최신 60개 + 그보다 오래됐어도 중요한 사건(속보·3개 매체 이상) 40개까지
+        # (분야·속보 필터를 걸어도 30개를 채울 수 있을 만큼만 남겨 데이터를 가볍게)
+        all_st = cluster(d["items"])
+        extra = [s for s in all_st[NEWEST:] if s["breaking"] or s["count"] >= 3][:IMPORTANT]
+        stories = sorted(all_st[:NEWEST] + extra, key=lambda s: s["first"], reverse=True)
         stories_by_region[r] = stories
         # 번역은 사건마다 대표 헤드라인 하나만 (묶인 다른 매체 제목·기사 본문은 원문 그대로,
         # 기사 사이트에서 브라우저 번역 기능으로 보면 됨)
