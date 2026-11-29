@@ -360,6 +360,10 @@ def guess_lang(t):
     return best if score[best] > 0 else "auto"
 
 
+FUNCTION_WORDS = set("""la le les en de des du un une et il di dei del della dal da per con el los las y
+der die das und mit von im the of and to in for on with a is""".split())
+
+
 def good_ko(src, ko):
     """번역 결과 검사: 원문 그대로이거나, 한글보다 일본어·한자·아랍 문자 등이 많이 남았으면 실패로 본다."""
     if not ko or ko == src:
@@ -368,6 +372,12 @@ def good_ko(src, ko):
     foreign = len(re.findall(r"[぀-ヿ一-鿿؀-ۿ֐-׿Ѐ-ӿ]", ko))
     latin_words = len(re.findall(r"[A-Za-z]{4,}", ko))
     if foreign > hangul * 0.25:
+        return False
+    # 라틴 문자 원문(영·불·독·이·스)이 덜 번역되어 소문자 일반 단어가 그대로 남은 경우
+    # (대문자로 시작하는 고유명사·약어는 그대로 남아도 정상)
+    src_low = set(re.findall(r"\b[a-zà-ÿ][a-zà-ÿ']+\b", src))
+    copied = [w for w in re.findall(r"\b[a-zà-ÿ][a-zà-ÿ']+\b", ko) if w in src_low]
+    if len(copied) >= 3 or (len(copied) >= 2 and any(w in FUNCTION_WORDS for w in copied)):
         return False
     return hangul >= 2 or latin_words <= 1
 
