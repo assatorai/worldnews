@@ -44,7 +44,37 @@ function render(d) {
   $('#meta').textContent = `${REGIONS[S.region]} · 매체 ${d.ok}/${d.total} · 기사 ${d.articles}건 → 사건 ${st.length}개 · 최근 24시간 · ${ago(upd)} 업데이트` +
     (d.translation_paused ? ' · 일부 번역 대기 중' : '');
   if (!st.length) { $('#list').innerHTML = '<div class="empty">해당 조건의 기사가 없습니다.</div>'; return; }
-  $('#list').innerHTML = st.map(s => {
+  // 가볍게: 처음 60개만 그리고, 아래로 내리면 60개씩 더 그린다
+  // (같은 화면을 자동 새로고침할 때는 이미 펼쳐 본 만큼 유지)
+  const viewKey = S.region + '|' + [...S.cats].join() + '|' + S.breaking;
+  const target = viewKey === lastViewKey ? Math.max(shownCount, PAGE) : PAGE;
+  lastViewKey = viewKey;
+  view = st; shownCount = 0;
+  $('#list').innerHTML = '';
+  while (shownCount < Math.min(target, view.length)) appendMore();
+}
+
+const PAGE = 60;
+let view = [], shownCount = 0, lastViewKey = '';
+const sentinel = document.createElement('div');
+sentinel.className = 'more';
+const io = 'IntersectionObserver' in window ? new IntersectionObserver(es => { if (es.some(e => e.isIntersecting)) appendMore(); }, {rootMargin: '600px'}) : null;
+
+function appendMore() {
+  const next = view.slice(shownCount, shownCount + PAGE);
+  if (!next.length) return;
+  shownCount += next.length;
+  sentinel.remove();
+  $('#list').insertAdjacentHTML('beforeend', cardsHtml(next));
+  if (shownCount < view.length) {
+    sentinel.textContent = `아래로 내리면 더 보기 (${shownCount}/${view.length})`;
+    $('#list').appendChild(sentinel);
+    if (io) io.observe(sentinel); else sentinel.onclick = appendMore;
+  }
+}
+
+function cardsHtml(list) {
+  return list.map(s => {
     const lead = s.src[0], names = [...new Set(s.src.map(x => x.s))], key = lead.l || lead.t;
     return `<article class="story">
       <div class="when">${s.b ? '<span class="badge">속보</span>' : ''}
