@@ -1,5 +1,5 @@
-// 서비스 워커: 화면 파일은 저장해 두고(빠른 시작), 뉴스 데이터는 항상 새로 받되 실패하면 저장본 사용
-const SHELL = 'shell-v1', DATA = 'data-v1';
+// 서비스 워커: 항상 최신 파일을 먼저 받고, 인터넷이 안 될 때만 저장본 사용 (오프라인에서도 마지막 화면 보기)
+const SHELL = 'shell-v2', DATA = 'data-v1';
 const FILES = ['./', 'index.html', 'app.js', 'manifest.webmanifest', 'icon-192.png', 'icon-512.png'];
 
 self.addEventListener('install', e => {
@@ -22,12 +22,9 @@ self.addEventListener('fetch', e => {
     }).catch(() => caches.match(key)));
     return;
   }
-  // 화면 파일: 저장본을 바로 쓰고, 뒤에서 최신으로 갱신
-  e.respondWith(caches.match(e.request).then(hit => {
-    const net = fetch(e.request).then(res => {
-      if (res.ok) { const copy = res.clone(); caches.open(SHELL).then(c => c.put(e.request, copy)); }
-      return res;
-    }).catch(() => hit);
-    return hit || net;
-  }));
+  // 화면 파일: 네트워크 우선 (업데이트 즉시 반영), 실패하면 저장본
+  e.respondWith(fetch(e.request, {cache: 'no-cache'}).then(res => {
+    if (res.ok) { const copy = res.clone(); caches.open(SHELL).then(c => c.put(e.request, copy)); }
+    return res;
+  }).catch(() => caches.match(e.request)));
 });
