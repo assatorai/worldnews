@@ -496,12 +496,10 @@ def main():
     for r, d in by_region.items():
         stories = cluster(d["items"])[:MAX_STORIES]
         stories_by_region[r] = stories
-        # 대표 제목 먼저, 그다음 묶인 다른 매체 제목
+        # 번역은 사건마다 대표 헤드라인 하나만 (묶인 다른 매체 제목·기사 본문은 원문 그대로,
+        # 기사 사이트에서 브라우저 번역 기능으로 보면 됨)
         used += [s["sources"][0]["title"] for s in stories]
     tr.translate(used)
-    rest = [m["title"] for st in stories_by_region.values() for s in st for m in s["sources"][1:]]
-    tr.translate(rest)
-    used += rest
 
     os.makedirs(OUT, exist_ok=True)
     updated = datetime.now(timezone.utc).isoformat(timespec="seconds")
@@ -511,8 +509,9 @@ def main():
                "translation_paused": tr.blocked,
                "stories": [{
                    "time": int(s["first"]), "b": s["breaking"], "n": s["count"], "cats": s["cats"],
-                   "src": [{"s": m["source"], "t": m["title"], "k": tr.ko(m["title"]), "l": m["link"],
-                            "time": int(m["time"])} for m in s["sources"]],
+                   "k": tr.ko(s["sources"][0]["title"]),   # 대표 헤드라인 한국어
+                   "src": [{"s": m["source"], "t": m["title"], "l": m["link"], "time": int(m["time"])}
+                           for m in s["sources"]],
                } for s in stories]}
         with open(os.path.join(OUT, f"{r}.json"), "w", encoding="utf-8") as f:
             json.dump(out, f, ensure_ascii=False, separators=(",", ":"))
@@ -520,7 +519,7 @@ def main():
     summary = {r: f"{d['ok']}/{d['total']} 매체, 기사 {len(d['items'])}, 사건 {len(stories_by_region[r])}"
                for r, d in by_region.items()}
     print(json.dumps(summary, ensure_ascii=False, indent=1))
-    shown = [m["title"] for st in stories_by_region.values() for s in st for m in s["sources"]]
+    shown = used
     missing = sum(1 for t in shown if not is_ko(t) and not good_ko(t, tr.ko(t)))
     print(f"새 번역 {tr.new}건 · 미번역 {missing}/{len(shown)}{' (번역 제한으로 일부 보류)' if tr.blocked else ''}"
           f" · {time.time() - t0:.0f}초")
