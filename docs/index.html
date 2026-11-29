@@ -81,6 +81,10 @@ summary::-webkit-details-marker{display:none}
 .src b{color:var(--muted);font-weight:600;margin-right:4px}
 .src time{color:var(--muted);font-size:12px;margin-left:4px}
 .hint{font-size:11.5px;color:var(--muted);padding:2px 0 4px}
+.rg{font-size:11px;font-weight:600;border-radius:5px;padding:1px 6px;background:var(--chip);color:var(--ink)}
+/* 전 지역 속보 화면: 지역 버튼은 흐리게 (누르면 그 지역으로 이동) */
+body.all-regions #regions .chip{opacity:.55}
+body.all-regions #regions .chip.on{background:var(--chip);color:inherit}
 .more{grid-column:1/-1;text-align:center;color:var(--muted);font-size:13px;padding:16px 0}
 .orig{display:none;color:var(--muted);font-size:12.5px;margin-top:2px;overflow-wrap:anywhere}
 body.show-orig .orig{display:block}
@@ -105,7 +109,7 @@ body.show-orig .orig{display:block}
       <button class="chip" data-r="me">🌙 중동</button>
     </div>
     <div class="row" id="filters">
-      <button class="chip hot" id="breaking">🔴 속보만</button>
+      <button class="chip hot" id="breaking">🔴 전 지역 속보</button>
       <button class="chip" data-c="방송">방송</button>
       <button class="chip" data-c="신문·통신">신문·통신</button>
       <button class="chip" data-c="정부">정부</button>
@@ -138,6 +142,6 @@ body.show-orig .orig{display:block}
     </div>
   </form>
 </dialog>
-<script src="app.js?v=7"></script>
+<script src="app.js?v=8"></script>
 </body>
 </html>
