@@ -51,10 +51,11 @@ function render(d) {
         <time>${fmt(s.time)} · ${ago(s.time)}</time>
         ${s.cats.map(x => `<span class="cat">${esc(x)}</span>`).join('')}
         <span class="src-name">${esc(names[0])}</span></div>
-      <a class="title" href="${esc(safeUrl(lead.l))}" target="_blank" rel="noopener">${esc(lead.k)}</a>
+      <a class="title" href="${esc(safeUrl(lead.l))}" target="_blank" rel="noopener">${esc(s.k || lead.k || lead.t)}</a>
       <div class="orig">${esc(lead.t)}</div>
       ${s.src.length > 1 ? `<details data-k="${esc(key)}"${openKeys.has(key) ? ' open' : ''}><summary>▸ 같은 소식 ${s.n}개 매체 (${esc(names.slice(1, 4).join(', '))}${names.length > 4 ? ' 외' : ''})</summary>
-        ${s.src.map(x => `<div class="src"><b>${esc(x.s)}</b><a href="${esc(safeUrl(x.l))}" target="_blank" rel="noopener">${esc(x.k)}</a><div class="orig">${esc(x.t)}</div><time>${fmt(x.time)}</time></div>`).join('')}
+        <div class="hint">매체별 제목은 원문 그대로 · 기사에서 브라우저 번역(⋮ → 번역)을 쓰세요</div>
+        ${s.src.map(x => `<div class="src"><b>${esc(x.s)}</b><a href="${esc(safeUrl(x.l))}" target="_blank" rel="noopener">${esc(x.t)}</a><time>${fmt(x.time)}</time></div>`).join('')}
       </details>` : ''}
     </article>`;
   }).join('');
