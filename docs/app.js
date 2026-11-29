@@ -41,42 +41,18 @@ function render(d) {
   if (S.cats.size) st = st.filter(s => s.cats.some(c => S.cats.has(c)));
   if (S.breaking) st = st.filter(s => s.b || s.n >= 3);
   const upd = Date.parse(d.updated) / 1000;
-  $('#meta').textContent = `${REGIONS[S.region]} · 매체 ${d.ok}/${d.total} · 기사 ${d.articles}건 → 사건 ${st.length}개 · 최근 24시간 · ${ago(upd)} 업데이트` +
+  st = st.slice(0, MAX_SHOW);   // 최신순 최대 30개만
+  $('#meta').textContent = `${REGIONS[S.region]} · 매체 ${d.ok}/${d.total} · 최신 ${st.length}개 사건 · ${ago(upd)} 업데이트` +
     (d.translation_paused ? ' · 일부 번역 대기 중' : '');
   if (!st.length) { $('#list').innerHTML = '<div class="empty">해당 조건의 기사가 없습니다.</div>'; return; }
-  // 가볍게: 처음 60개만 그리고, 아래로 내리면 60개씩 더 그린다
-  // (같은 화면을 자동 새로고침할 때는 이미 펼쳐 본 만큼 유지)
-  const viewKey = S.region + '|' + [...S.cats].join() + '|' + S.breaking;
-  const target = viewKey === lastViewKey ? Math.max(shownCount, PAGE) : PAGE;
-  lastViewKey = viewKey;
-  view = st; shownCount = 0;
-  $('#list').innerHTML = '';
-  while (shownCount < Math.min(target, view.length)) appendMore();
+  const i = REG_ORDER.indexOf(S.region);
+  const prev = REG_ORDER[i - 1], next = REG_ORDER[i + 1];
+  $('#list').innerHTML = cardsHtml(st) +
+    `<div class="more">${prev ? '← ' + REGIONS[prev] : ''}${prev && next ? ' · ' : ''}${next ? REGIONS[next] + ' →' : ''}<br>좌우로 밀어서 다른 지역 보기</div>`;
 }
 
-const PAGE = 60;
-let view = [], shownCount = 0, lastViewKey = '';
-const sentinel = document.createElement('div');
-sentinel.className = 'more';
-sentinel.onclick = () => appendMore();   // 눌러도 더 보기
-// 화면 감지(IntersectionObserver)가 안 되는 환경 대비: 스크롤 위치로도 확인
-window.addEventListener('scroll', () => {
-  if (sentinel.isConnected && sentinel.getBoundingClientRect().top < innerHeight + 600) appendMore();
-}, {passive: true});
-const io = 'IntersectionObserver' in window ? new IntersectionObserver(es => { if (es.some(e => e.isIntersecting)) appendMore(); }, {rootMargin: '600px'}) : null;
-
-function appendMore() {
-  const next = view.slice(shownCount, shownCount + PAGE);
-  if (!next.length) return;
-  shownCount += next.length;
-  sentinel.remove();
-  $('#list').insertAdjacentHTML('beforeend', cardsHtml(next));
-  if (shownCount < view.length) {
-    sentinel.textContent = `아래로 내리면 더 보기 (${shownCount}/${view.length})`;
-    $('#list').appendChild(sentinel);
-    if (io) io.observe(sentinel);
-  }
-}
+const MAX_SHOW = 30;
+const REG_ORDER = Object.keys(REGIONS);
 
 function cardsHtml(list) {
   return list.map(s => {
@@ -100,14 +76,72 @@ document.addEventListener('toggle', e => {
   const k = e.target.dataset && e.target.dataset.k; if (!k) return;
   e.target.open ? openKeys.add(k) : openKeys.delete(k);
 }, true);
-$('#regions').onclick = e => {
-  const b = e.target.closest('[data-r]'); if (!b || b.dataset.r === S.region) return;
-  S.region = b.dataset.r;
+// 지역 바꾸기 (dir: 1=다음 지역으로 왼쪽 밀기, -1=이전 지역, 0=버튼으로 선택)
+function switchRegion(r, dir) {
+  if (!REGIONS[r] || r === S.region) return;
+  S.region = r;
   try { localStorage.setItem('region', S.region); } catch (x) { /* 무시 */ }
-  document.querySelectorAll('#regions .chip').forEach(x => x.classList.toggle('on', x === b));
+  document.querySelectorAll('#regions .chip').forEach(x => {
+    x.classList.toggle('on', x.dataset.r === r);
+    if (x.dataset.r === r) x.scrollIntoView({inline: 'center', block: 'nearest', behavior: 'smooth'});
+  });
   window.scrollTo(0, 0);
-  load(false);
+  const list = $('#list');
+  if (!dir) { resetSwipe(); load(false); return; }
+  // 밀어낸 방향으로 사라졌다가 반대쪽에서 들어오는 효과
+  list.style.transition = 'transform .15s ease-in, opacity .15s';
+  list.style.transform = `translateX(${-dir * 35}%)`;
+  list.style.opacity = '0';
+  setTimeout(() => {
+    load(false);
+    list.style.transition = 'none';
+    list.style.transform = `translateX(${dir * 35}%)`;
+    requestAnimationFrame(() => requestAnimationFrame(() => {
+      list.style.transition = 'transform .2s ease-out, opacity .2s';
+      resetSwipe();
+    }));
+  }, 150);
+}
+function resetSwipe() { const l = $('#list'); l.style.transform = ''; l.style.opacity = ''; }
+
+$('#regions').onclick = e => {
+  const b = e.target.closest('[data-r]'); if (b) switchRegion(b.dataset.r, 0);
 };
+
+// ───────── 좌우로 밀어서 지역 이동 (목록 부분) ─────────
+(() => {
+  const list = $('#list');
+  let sx = 0, sy = 0, dx = 0, axis = null, active = false;
+  list.addEventListener('touchstart', e => {
+    if (e.touches.length !== 1) { active = false; return; }
+    active = true; axis = null; dx = 0;
+    sx = e.touches[0].clientX; sy = e.touches[0].clientY;
+    list.style.transition = 'none';
+  }, {passive: true});
+  list.addEventListener('touchmove', e => {
+    if (!active) return;
+    const mx = e.touches[0].clientX - sx, my = e.touches[0].clientY - sy;
+    if (!axis && (Math.abs(mx) > 12 || Math.abs(my) > 12)) axis = Math.abs(mx) > Math.abs(my) * 1.4 ? 'x' : 'y';
+    if (axis !== 'x') return;
+    const i = REG_ORDER.indexOf(S.region);
+    const edge = (mx > 0 && i === 0) || (mx < 0 && i === REG_ORDER.length - 1);
+    dx = mx;
+    list.style.transform = `translateX(${edge ? mx * 0.15 : mx * 0.6}px)`;   // 끝 지역에서는 살짝만 움직임
+    list.style.opacity = String(1 - Math.min(Math.abs(mx) / 700, 0.35));
+  }, {passive: true});
+  const end = () => {
+    if (!active) return;
+    active = false;
+    list.style.transition = 'transform .2s ease-out, opacity .2s';
+    if (axis === 'x' && Math.abs(dx) > 70) {
+      const i = REG_ORDER.indexOf(S.region), ni = dx < 0 ? i + 1 : i - 1;
+      if (ni >= 0 && ni < REG_ORDER.length) { switchRegion(REG_ORDER[ni], dx < 0 ? 1 : -1); return; }
+    }
+    resetSwipe();
+  };
+  list.addEventListener('touchend', end);
+  list.addEventListener('touchcancel', end);
+})();
 $('#filters').onclick = e => {
   const b = e.target.closest('button'); if (!b) return;
   if (b.id === 'orig') { document.body.classList.toggle('show-orig'); b.classList.toggle('on'); return; }
