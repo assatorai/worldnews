@@ -1,0 +1,4 @@
+﻿# 서버(GitHub Actions)가 매번 새로 만드는 파일
+docs/data/
+collector/cache/
+__pycache__/
