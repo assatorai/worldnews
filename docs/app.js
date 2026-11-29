@@ -18,18 +18,22 @@ function ago(t) {
   const h = Math.floor(m / 60); return h < 24 ? h + '시간 전' : Math.floor(h / 24) + '일 전';
 }
 
+const FLAGS = {us: '🇺🇸', jp: '🇯🇵', eu: '🇪🇺', cn: '🇨🇳', me: '🌙'};
+// 지금 보는 화면의 데이터 이름: 속보만이면 전 지역 속보(breaking), 아니면 지역
+const viewKey = () => S.breaking ? 'breaking' : S.region;
+
 let loadToken = 0;
 async function load(force) {
-  const region = S.region, token = ++loadToken, c = cache[region];
+  const key = viewKey(), token = ++loadToken, c = cache[key];
   if (c) render(c.data);
-  else $('#list').innerHTML = `<div class="empty"><span class="spin">↻</span><br>${REGIONS[region]} 소식 불러오는 중…</div>`;
+  else $('#list').innerHTML = `<div class="empty"><span class="spin">↻</span><br>${S.breaking ? '전 지역 속보' : REGIONS[key] + ' 소식'} 불러오는 중…</div>`;
   if (c && !force && Date.now() - c.at < 60e3) return;
   $('#refresh').classList.add('busy');
   try {
-    const r = await fetch(`data/${region}.json?t=${Math.floor(Date.now() / 60e3)}`, {cache: 'no-cache'});
+    const r = await fetch(`data/${key}.json?t=${Math.floor(Date.now() / 60e3)}`, {cache: 'no-cache'});
     if (!r.ok) throw new Error('HTTP ' + r.status);
     const data = await r.json();
-    cache[region] = {data, at: Date.now()};
+    cache[key] = {data, at: Date.now()};
     if (token === loadToken) render(data);
   } catch (e) {
     if (token === loadToken && !c) $('#list').innerHTML = `<div class="empty">불러오기 실패 (${esc(e.message)})<br>인터넷 연결을 확인하고 ↻ 를 눌러 주세요.</div>`;
@@ -39,16 +43,20 @@ async function load(force) {
 function render(d) {
   let st = d.stories;
   if (S.cats.size) st = st.filter(s => s.cats.some(c => S.cats.has(c)));
-  if (S.breaking) st = st.filter(s => s.b || s.n >= 3);
   const upd = Date.parse(d.updated) / 1000;
   st = st.slice(0, MAX_SHOW);   // 최신순 최대 30개만
-  $('#meta').textContent = `${REGIONS[S.region]} · 매체 ${d.ok}/${d.total} · 최신 ${st.length}개 사건 · ${ago(upd)} 업데이트` +
+  const where = S.breaking ? '🔴 전 지역 속보' : REGIONS[S.region];
+  $('#meta').textContent = `${where} · 매체 ${d.ok}/${d.total} · 최신 ${st.length}개 사건 · ${ago(upd)} 업데이트` +
     (d.translation_paused ? ' · 일부 번역 대기 중' : '');
+  document.body.classList.toggle('all-regions', S.breaking);
   if (!st.length) { $('#list').innerHTML = '<div class="empty">해당 조건의 기사가 없습니다.</div>'; return; }
-  const i = REG_ORDER.indexOf(S.region);
-  const prev = REG_ORDER[i - 1], next = REG_ORDER[i + 1];
-  $('#list').innerHTML = cardsHtml(st) +
-    `<div class="more">${prev ? '← ' + REGIONS[prev] : ''}${prev && next ? ' · ' : ''}${next ? REGIONS[next] + ' →' : ''}<br>좌우로 밀어서 다른 지역 보기</div>`;
+  let footer;
+  if (S.breaking) footer = '미국·일본·유럽·중국·중동의 속보(속보 표시 또는 3개 이상 매체 보도)를 모아 최신순으로<br>지역별로 보려면 🔴 속보만을 끄거나 지역 버튼을 누르세요';
+  else {
+    const i = REG_ORDER.indexOf(S.region), prev = REG_ORDER[i - 1], next = REG_ORDER[i + 1];
+    footer = `${prev ? '← ' + REGIONS[prev] : ''}${prev && next ? ' · ' : ''}${next ? REGIONS[next] + ' →' : ''}<br>좌우로 밀어서 다른 지역 보기`;
+  }
+  $('#list').innerHTML = cardsHtml(st) + `<div class="more">${footer}</div>`;
 }
 
 const MAX_SHOW = 30;
@@ -58,7 +66,7 @@ function cardsHtml(list) {
   return list.map(s => {
     const lead = s.src[0], names = [...new Set(s.src.map(x => x.s))], key = lead.l || lead.t;
     return `<article class="story">
-      <div class="when">${s.b ? '<span class="badge">속보</span>' : ''}
+      <div class="when">${s.rg ? `<span class="rg">${s.rg.map(r => FLAGS[r] + ' ' + REGIONS[r]).join(' · ')}</span>` : ''}${s.b ? '<span class="badge">속보</span>' : ''}
         <time>${fmt(s.time)} · ${ago(s.time)}</time>
         ${s.cats.map(x => `<span class="cat">${esc(x)}</span>`).join('')}
         <span class="src-name">${esc(names[0])}</span></div>
@@ -104,15 +112,27 @@ function switchRegion(r, dir) {
 function resetSwipe() { const l = $('#list'); l.style.transform = ''; l.style.opacity = ''; }
 
 $('#regions').onclick = e => {
-  const b = e.target.closest('[data-r]'); if (b) switchRegion(b.dataset.r, 0);
+  const b = e.target.closest('[data-r]'); if (!b) return;
+  if (S.breaking) {             // 전 지역 속보를 보다가 지역을 누르면 → 그 지역 화면으로
+    setBreaking(false);
+    if (b.dataset.r === S.region) { load(false); return; }
+  }
+  switchRegion(b.dataset.r, 0);
 };
+
+function setBreaking(on) {
+  S.breaking = on;
+  $('#breaking').classList.toggle('on', on);
+  document.body.classList.toggle('all-regions', on);
+  window.scrollTo(0, 0);
+}
 
 // ───────── 좌우로 밀어서 지역 이동 (목록 부분) ─────────
 (() => {
   const list = $('#list');
   let sx = 0, sy = 0, dx = 0, axis = null, active = false;
   list.addEventListener('touchstart', e => {
-    if (e.touches.length !== 1) { active = false; return; }
+    if (e.touches.length !== 1 || S.breaking) { active = false; return; }   // 전 지역 속보에서는 밀기 없음
     active = true; axis = null; dx = 0;
     sx = e.touches[0].clientX; sy = e.touches[0].clientY;
     list.style.transition = 'none';
@@ -144,9 +164,9 @@ $('#regions').onclick = e => {
 $('#filters').onclick = e => {
   const b = e.target.closest('button'); if (!b) return;
   if (b.id === 'orig') { document.body.classList.toggle('show-orig'); b.classList.toggle('on'); return; }
-  if (b.id === 'breaking') { S.breaking = !S.breaking; b.classList.toggle('on', S.breaking); }
-  else { const c = b.dataset.c; S.cats.has(c) ? S.cats.delete(c) : S.cats.add(c); b.classList.toggle('on', S.cats.has(c)); }
-  if (cache[S.region]) render(cache[S.region].data);
+  if (b.id === 'breaking') { setBreaking(!S.breaking); load(false); return; }   // 전 지역 속보 ↔ 지역별
+  const c = b.dataset.c; S.cats.has(c) ? S.cats.delete(c) : S.cats.add(c); b.classList.toggle('on', S.cats.has(c));
+  if (cache[viewKey()]) render(cache[viewKey()].data);
 };
 $('#refresh').onclick = () => load(true);
 
@@ -169,7 +189,8 @@ async function collectNow() {
   collecting = true;
   const btn = $('#collect');
   btn.classList.add('running'); btn.textContent = '⚡ 수집 중…';
-  const before = cache[S.region] ? cache[S.region].data.updated : '';
+  const key = viewKey();
+  const before = cache[key] ? cache[key].data.updated : '';
   try {
     const r = await fetch(`https://api.github.com/repos/${OWNER}/${REPO}/actions/workflows/update.yml/dispatches`, {
       method: 'POST',
@@ -189,11 +210,11 @@ async function collectNow() {
       note(`⚡ GitHub에서 새로 수집·번역 중… ${sec}초 (보통 1~3분)`);
       await new Promise(res => setTimeout(res, 15000));
       try {
-        const d = await fetch(`data/${S.region}.json?t=${Date.now()}`, {cache: 'no-store'}).then(x => x.json());
+        const d = await fetch(`data/${key}.json?t=${Date.now()}`, {cache: 'no-store'}).then(x => x.json());
         if (d.updated && d.updated !== before) {
           for (const k in cache) delete cache[k];          // 모든 지역 새로 받기
-          cache[S.region] = {data: d, at: Date.now()};
-          render(d);
+          cache[key] = {data: d, at: Date.now()};
+          if (viewKey() === key) render(d); else load(true);
           note($('#meta').textContent + ' · ⚡ 방금 새로 수집됨');
           return;
         }
