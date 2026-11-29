@@ -98,7 +98,7 @@ def is_sports(t):
 
 NOT_ARTICLE_RE = re.compile(
     r"招标|采购|中标|公开招聘|竞价|成交公告|入札|puzzles?\b|crossword|sudoku|wordle|\bquiz\b"
-    r"|breaking news\s*[&|]|latest news today|\|\s*(latest|top) (news|stories)$|news: breaking news|^-\s"
+    r"|breaking news\s*[&|]|latest news today|\|\s*(latest|top) (news|stories)$|news: breaking news|^-\s|breaking news and latest headlines|latest headlines, u\.?s\.? news"
     r"|^(jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]*\.? \d{1,2},? \d{4}$|^sitemap\b|show schedule"
     r"|episode schedule|\b\d{1,2}/\d{1,2}/\d{2,4}$|\bobituary\b|^ask \w+ anything|^discuss together"
     r"|^(today'?s )?(podcast|newsletter|crossword|horoscope)|^[\w'’ ]{0,30} with [A-Z][\w'’-]+ [A-Z][\w'’-]+$", re.I)
@@ -496,6 +496,42 @@ class Translator:
             json.dump(slim, f, ensure_ascii=False)
 
 
+# ───────────────────────── 전 지역 속보 ─────────────────────────
+BREAKING_MAX = 60
+
+
+def merge_breaking(stories_by_region):
+    """지역별 속보(속보 표시 또는 3개 매체 이상)를 모아 같은 사건은 지역을 합쳐 하나로."""
+    picked = [(r, s) for r, st in stories_by_region.items() for s in st if s["breaking"] or s["count"] >= 3]
+    picked.sort(key=lambda rs: rs[1]["first"], reverse=True)
+    groups = []
+    for r, s in picked:
+        toks = [tokens(m["title"]) for m in s["sources"]]
+        target = None
+        for g in groups:
+            if abs(g["first"] - s["first"]) <= 36 * 3600 and any(similar(a, b) for a in toks for b in g["toks"]):
+                target = g
+                break
+        if target is None:
+            groups.append({"regions": [r], "sources": list(s["sources"]), "first": s["first"], "toks": toks,
+                           "breaking": s["breaking"], "cats": list(s["cats"])})
+            continue
+        if r not in target["regions"]:
+            target["regions"].append(r)
+        seen = {(m["source"], m["title"]) for m in target["sources"]}
+        target["sources"] += [m for m in s["sources"] if (m["source"], m["title"]) not in seen]
+        target["first"] = min(target["first"], s["first"])
+        target["toks"] += toks
+        target["breaking"] = target["breaking"] or s["breaking"]
+        target["cats"] = sorted(set(target["cats"]) | set(s["cats"]))
+    for g in groups:
+        g["sources"].sort(key=lambda m: m["time"])
+        g["count"] = len({m["source"] for m in g["sources"]})
+        del g["toks"]
+    groups.sort(key=lambda g: g["first"], reverse=True)
+    return groups[:BREAKING_MAX]
+
+
 # ───────────────────────── 실행 ─────────────────────────
 def main():
     t0 = time.time()
@@ -522,22 +558,37 @@ def main():
         # 번역은 사건마다 대표 헤드라인 하나만 (묶인 다른 매체 제목·기사 본문은 원문 그대로,
         # 기사 사이트에서 브라우저 번역 기능으로 보면 됨)
         used += [s["sources"][0]["title"] for s in stories]
+
+    # 전 지역 속보: 각 지역의 속보·3개 매체 이상 사건을 모아, 여러 지역에 같은 사건이 있으면 하나로
+    breaking = merge_breaking(stories_by_region)
+    used += [g["sources"][0]["title"] for g in breaking]
     tr.translate(used)
 
     os.makedirs(OUT, exist_ok=True)
     updated = datetime.now(timezone.utc).isoformat(timespec="seconds")
+
+    def story_json(s, regions=None):
+        o = {"time": int(s["first"]), "b": s["breaking"], "n": s["count"], "cats": s["cats"],
+             "k": tr.ko(s["sources"][0]["title"]),   # 대표 헤드라인 한국어
+             "src": [{"s": m["source"], "t": m["title"], "l": m["link"], "time": int(m["time"])}
+                     for m in s["sources"]]}
+        if regions:
+            o["rg"] = regions
+        return o
+
     for r, stories in stories_by_region.items():
         d = by_region[r]
         out = {"updated": updated, "ok": d["ok"], "total": d["total"], "articles": len(d["items"]),
-               "translation_paused": tr.blocked,
-               "stories": [{
-                   "time": int(s["first"]), "b": s["breaking"], "n": s["count"], "cats": s["cats"],
-                   "k": tr.ko(s["sources"][0]["title"]),   # 대표 헤드라인 한국어
-                   "src": [{"s": m["source"], "t": m["title"], "l": m["link"], "time": int(m["time"])}
-                           for m in s["sources"]],
-               } for s in stories]}
+               "translation_paused": tr.blocked, "stories": [story_json(s) for s in stories]}
         with open(os.path.join(OUT, f"{r}.json"), "w", encoding="utf-8") as f:
             json.dump(out, f, ensure_ascii=False, separators=(",", ":"))
+    ok = sum(d["ok"] for d in by_region.values())
+    total = sum(d["total"] for d in by_region.values())
+    out = {"updated": updated, "ok": ok, "total": total, "translation_paused": tr.blocked,
+           "stories": [story_json(g, g["regions"]) for g in breaking]}
+    with open(os.path.join(OUT, "breaking.json"), "w", encoding="utf-8") as f:
+        json.dump(out, f, ensure_ascii=False, separators=(",", ":"))
+    print(f"전 지역 속보 {len(breaking)}건")
     tr.save(used)
     summary = {r: f"{d['ok']}/{d['total']} 매체, 기사 {len(d['items'])}, 사건 {len(stories_by_region[r])}"
                for r, d in by_region.items()}
