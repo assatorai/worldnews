@@ -81,8 +81,15 @@ GAME_RE = re.compile(r"\b(win|wins|won|straight|streak|beat|beats|top|tops|loss|
                      r"trades|signs|comeback|come back|rally|playoff|roster|injury|injured)\b", re.I)
 
 
+# 유럽 축구 클럽 (대소문자 구분: "nuclear arsenal" 같은 일반 단어는 제외)
+CLUB_RE = re.compile(
+    r"\b(Arsenal|Man City|Man Utd|Manchester United|Manchester City|Chelsea FC|Tottenham|Newcastle United|"
+    r"Aston Villa|Real Madrid|Atlético|Atletico Madrid|FC Barcelona|Barça|Bayern|Borussia|Juventus|Inter Milan|"
+    r"AC Milan|PSG|Paris Saint-Germain|Ajax|Benfica|Liverpool FC|Everton|West Ham|Napoli|Galatasaray|Fenerbahçe)\b")
+
+
 def is_sports(t):
-    if SPORTS_RE.search(t):
+    if SPORTS_RE.search(t) or CLUB_RE.search(t):
         return True
     raw = re.findall(r"[A-Za-z0-9]+", t)
     n = len({w.lower() for w in raw} & TEAMS)
