@@ -32,7 +32,7 @@ HOURS = 24            # 최근 24시간
 MAX_STORIES = 300     # 지역별 최대 사건 수
 UA = "Mozilla/5.0 (Linux; Android 14) WorldNews/1.0"
 ACCEPT = "application/rss+xml, application/atom+xml, application/xml;q=0.9, text/xml;q=0.9, */*;q=0.8"
-TR_URL = "https://translate.googleapis.com/translate_a/single?client=gtx&sl=auto&dt=t&tl=ko"
+TR_URL = "https://translate.googleapis.com/translate_a/single?client=gtx&dt=t&tl=ko&sl="
 
 # ───────────────────────── 필터 규칙 ─────────────────────────
 BREAKING_RE = re.compile(
@@ -330,6 +330,36 @@ def is_ko(t):
     return n > 0 and n > len(t) * 0.3
 
 
+LANG_WORDS = {
+    "en": "the and of to in for on with is at from after over says by as".split(),
+    "de": "der die das und nicht mit für auf ist ein eine zu im den von bei nach wird über".split(),
+    "fr": "le la les des et une un du pour dans est sur au aux avec pas qui par".split(),
+    "es": "el la los las del y en un una para con que por se al más tras".split(),
+    "it": "il lo gli della di e che per un una con non sono nel alla dal".split(),
+    "nl": "de het een en van niet voor met op zijn naar bij om ook".split(),
+}
+
+
+def guess_lang(t):
+    """제목 언어 추정 → 번역 요청에 원문 언어를 지정 (자동 감지는 묶음 전체를 한 언어로 봐서 섞이면 일부가 번역 안 됨)"""
+    if re.search(r"[぀-ヿ]", t):
+        return "ja"
+    if re.search(r"[一-鿿]", t):
+        return "zh-CN"
+    if re.search(r"[؀-ۿ]", t):
+        return "ar"
+    if re.search(r"[֐-׿]", t):
+        return "iw"
+    if re.search(r"[Ѐ-ӿ]", t):
+        return "ru"
+    words = re.findall(r"[a-zà-ÿäöüß']+", t.lower())
+    if re.search(r"[äöüß]", t.lower()):
+        return "de"
+    score = {k: sum(w in v for w in words) for k, v in LANG_WORDS.items()}
+    best = max(score, key=score.get)
+    return best if score[best] > 0 else "auto"
+
+
 class Translator:
     def __init__(self):
         try:
@@ -337,6 +367,9 @@ class Translator:
                 self.cache = json.load(f)
         except (OSError, ValueError):
             self.cache = {}
+        # 예전 실행에서 번역이 안 된 채(원문 그대로) 저장된 항목은 버리고 다시 번역
+        self.cache = {k: v for k, v in self.cache.items() if v and v != k}
+        self.retry = []
         self.blocked = False
         self.new = 0
         self.errors = {}      # 실패 원인별 횟수 (실행 기록에 출력)
@@ -347,63 +380,75 @@ class Translator:
         if len(self.samples) < 5:
             self.samples.append(f"{kind}: {detail[:160]}")
 
-    def _request(self, lines):
+    def _request(self, lines, sl="auto"):
         data = urllib.parse.urlencode({"q": "\n".join(lines)}).encode()
-        res = json.loads(fetch(TR_URL, data=data, timeout=30))
+        res = json.loads(fetch(TR_URL + sl, data=data, timeout=30))
         return "".join(seg[0] for seg in res[0] if seg and seg[0])
 
-    def _chunk(self, lines):
-        out = [s.strip() for s in self._request(lines).split("\n")]
+    def _chunk(self, lines, sl):
+        out = [s.strip() for s in self._request(lines, sl).split("\n")]
         if len(out) != len(lines):
             raise ValueError(f"줄 수 불일치 {len(lines)}→{len(out)}")
         return out
 
-    def _run(self, chunk, retry=True):
+    def _run(self, job, retry=True):
+        sl, chunk = job
         if self.blocked:
             return
         try:
             if len(chunk) == 1:   # 한 줄은 줄 나눔 검사 없이 통째로
-                res = [self._request(chunk).replace("\n", " ").strip()]
+                res = [self._request(chunk, sl).replace("\n", " ").strip()]
             else:
-                res = self._chunk(chunk)
+                res = self._chunk(chunk, sl)
             for s, k in zip(chunk, res):
-                if k:
+                if k and k != s:
                     self.cache[s] = k
                     self.new += 1
+                elif sl != "auto":
+                    self.retry.append(s)     # 원문 그대로 돌아오면 언어 자동 감지로 한 번 더
         except urllib.error.HTTPError as e:
             if e.code == 429:
                 self.blocked = True   # 이번 실행은 번역 중단, 다음 실행 때 이어서
                 self._err("429", "요청 과다")
                 return
             self._err(f"HTTP {e.code}", chunk[0])
-            self._split(chunk, retry)
+            self._split(sl, chunk, retry)
         except Exception as e:  # noqa: BLE001
             self._err(type(e).__name__, f"{e} | {chunk[0]}")
-            self._split(chunk, retry)
+            self._split(sl, chunk, retry)
 
-    def _split(self, chunk, retry):
+    def _split(self, sl, chunk, retry):
         if len(chunk) > 1:
             h = len(chunk) // 2
-            self._run(chunk[:h], retry)
-            self._run(chunk[h:], retry)
+            self._run((sl, chunk[:h]), retry)
+            self._run((sl, chunk[h:]), retry)
         elif retry:               # 한 줄짜리 실패는 잠깐 쉬고 한 번 더
             time.sleep(1.5)
-            self._run(chunk, False)
+            self._run((sl, chunk), False)
 
     def translate(self, titles):
         todo = list(dict.fromkeys(t.replace("\n", " ") for t in titles
                                   if not is_ko(t) and t.replace("\n", " ") not in self.cache))
-        chunks, cur, size = [], [], 0
-        for t in todo:      # 묶음을 작게 (최대 40줄·1800자): 줄 수 어긋남 줄이기
-            if cur and (size + len(t) > 1800 or len(cur) >= 40):
-                chunks.append(cur)
-                cur, size = [], 0
-            cur.append(t)
-            size += len(t) + 1
-        if cur:
-            chunks.append(cur)
+        groups = {}
+        for t in todo:
+            groups.setdefault(guess_lang(t), []).append(t)
+        jobs = []
+        for sl, items in groups.items():   # 같은 언어끼리, 작은 묶음(최대 40줄·1800자)으로
+            cur, size = [], 0
+            for t in items:
+                if cur and (size + len(t) > 1800 or len(cur) >= 40):
+                    jobs.append((sl, cur))
+                    cur, size = [], 0
+                cur.append(t)
+                size += len(t) + 1
+            if cur:
+                jobs.append((sl, cur))
         with cf.ThreadPoolExecutor(3) as ex:
-            list(ex.map(self._run, chunks))
+            list(ex.map(self._run, jobs))
+        # 언어 추정이 틀려 원문 그대로 돌아온 제목: 한 줄씩 자동 감지로 다시 (최대 400개)
+        again, self.retry = list(dict.fromkeys(self.retry))[:400], []
+        with cf.ThreadPoolExecutor(3) as ex:
+            list(ex.map(lambda t: self._run(("auto", [t])), again))
 
     def ko(self, t):
         return t if is_ko(t) else self.cache.get(t.replace("\n", " "), t)
