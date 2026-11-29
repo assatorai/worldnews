@@ -89,7 +89,7 @@ def is_sports(t):
 
 NOT_ARTICLE_RE = re.compile(
     r"招标|采购|中标|公开招聘|竞价|成交公告|入札|puzzles?\b|crossword|sudoku|wordle|\bquiz\b"
-    r"|breaking news\s*[&|]|latest news today|\|\s*(latest|top) (news|stories)$|news: breaking news"
+    r"|breaking news\s*[&|]|latest news today|\|\s*(latest|top) (news|stories)$|news: breaking news|^-\s"
     r"|^(jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]*\.? \d{1,2},? \d{4}$|^sitemap\b|show schedule"
     r"|episode schedule|\b\d{1,2}/\d{1,2}/\d{2,4}$|\bobituary\b|^ask \w+ anything|^discuss together"
     r"|^(today'?s )?(podcast|newsletter|crossword|horoscope)|^[\w'’ ]{0,30} with [A-Z][\w'’-]+ [A-Z][\w'’-]+$", re.I)
@@ -339,43 +339,63 @@ class Translator:
             self.cache = {}
         self.blocked = False
         self.new = 0
+        self.errors = {}      # 실패 원인별 횟수 (실행 기록에 출력)
+        self.samples = []
 
-    def _chunk(self, lines):
+    def _err(self, kind, detail):
+        self.errors[kind] = self.errors.get(kind, 0) + 1
+        if len(self.samples) < 5:
+            self.samples.append(f"{kind}: {detail[:160]}")
+
+    def _request(self, lines):
         data = urllib.parse.urlencode({"q": "\n".join(lines)}).encode()
         res = json.loads(fetch(TR_URL, data=data, timeout=30))
-        out = [s.strip() for s in "".join(seg[0] for seg in res[0] if seg and seg[0]).split("\n")]
+        return "".join(seg[0] for seg in res[0] if seg and seg[0])
+
+    def _chunk(self, lines):
+        out = [s.strip() for s in self._request(lines).split("\n")]
         if len(out) != len(lines):
-            raise ValueError("줄 수 불일치")
+            raise ValueError(f"줄 수 불일치 {len(lines)}→{len(out)}")
         return out
 
-    def _run(self, chunk):
+    def _run(self, chunk, retry=True):
         if self.blocked:
             return
         try:
-            for s, k in zip(chunk, self._chunk(chunk)):
+            if len(chunk) == 1:   # 한 줄은 줄 나눔 검사 없이 통째로
+                res = [self._request(chunk).replace("\n", " ").strip()]
+            else:
+                res = self._chunk(chunk)
+            for s, k in zip(chunk, res):
                 if k:
                     self.cache[s] = k
                     self.new += 1
         except urllib.error.HTTPError as e:
             if e.code == 429:
                 self.blocked = True   # 이번 실행은 번역 중단, 다음 실행 때 이어서
+                self._err("429", "요청 과다")
                 return
-            self._split(chunk)
-        except Exception:  # noqa: BLE001
-            self._split(chunk)
+            self._err(f"HTTP {e.code}", chunk[0])
+            self._split(chunk, retry)
+        except Exception as e:  # noqa: BLE001
+            self._err(type(e).__name__, f"{e} | {chunk[0]}")
+            self._split(chunk, retry)
 
-    def _split(self, chunk):
+    def _split(self, chunk, retry):
         if len(chunk) > 1:
             h = len(chunk) // 2
-            self._run(chunk[:h])
-            self._run(chunk[h:])
+            self._run(chunk[:h], retry)
+            self._run(chunk[h:], retry)
+        elif retry:               # 한 줄짜리 실패는 잠깐 쉬고 한 번 더
+            time.sleep(1.5)
+            self._run(chunk, False)
 
     def translate(self, titles):
         todo = list(dict.fromkeys(t.replace("\n", " ") for t in titles
                                   if not is_ko(t) and t.replace("\n", " ") not in self.cache))
         chunks, cur, size = [], [], 0
-        for t in todo:
-            if cur and size + len(t) > 3500:
+        for t in todo:      # 묶음을 작게 (최대 40줄·1800자): 줄 수 어긋남 줄이기
+            if cur and (size + len(t) > 1800 or len(cur) >= 40):
                 chunks.append(cur)
                 cur, size = [], 0
             cur.append(t)
@@ -443,7 +463,14 @@ def main():
     summary = {r: f"{d['ok']}/{d['total']} 매체, 기사 {len(d['items'])}, 사건 {len(stories_by_region[r])}"
                for r, d in by_region.items()}
     print(json.dumps(summary, ensure_ascii=False, indent=1))
-    print(f"새 번역 {tr.new}건{' (번역 제한으로 일부 보류)' if tr.blocked else ''} · {time.time() - t0:.0f}초")
+    shown = [m["title"] for st in stories_by_region.values() for s in st for m in s["sources"]]
+    missing = sum(1 for t in shown if tr.ko(t) == t and not is_ko(t))
+    print(f"새 번역 {tr.new}건 · 미번역 {missing}/{len(shown)}{' (번역 제한으로 일부 보류)' if tr.blocked else ''}"
+          f" · {time.time() - t0:.0f}초")
+    if tr.errors:
+        print("번역 실패 원인:", json.dumps(tr.errors, ensure_ascii=False))
+        for s in tr.samples:
+            print("  -", s)
 
 
 if __name__ == "__main__":
