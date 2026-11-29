@@ -1,0 +1,451 @@
+#!/usr/bin/env python3
+"""세계 속보 수집기 (GitHub Actions에서 15분마다 실행).
+
+지역별(미국/일본/유럽/중국/중동) 주요 매체 피드를 모아
+  1) 스포츠·비기사 제외
+  2) 같은 사건 묶기
+  3) 화면에 보일 제목을 한국어로 번역 (번역은 cache에 저장해 재사용)
+한 뒤 docs/data/<지역>.json 으로 저장한다. 폰의 웹앱은 이 파일만 읽는다.
+
+표준 라이브러리만 사용:  python collector/collect.py
+"""
+import concurrent.futures as cf
+import html
+import json
+import os
+import re
+import sys
+import time
+import urllib.error
+import urllib.parse
+import urllib.request
+import xml.etree.ElementTree as ET
+from datetime import datetime, timezone
+from email.utils import parsedate_to_datetime
+
+ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+FEEDS = os.path.join(ROOT, "collector", "feeds.json")
+CACHE = os.path.join(ROOT, "collector", "cache", "translations.json")
+OUT = os.path.join(ROOT, "docs", "data")
+
+HOURS = 24            # 최근 24시간
+MAX_STORIES = 300     # 지역별 최대 사건 수
+UA = "Mozilla/5.0 (Linux; Android 14) WorldNews/1.0"
+ACCEPT = "application/rss+xml, application/atom+xml, application/xml;q=0.9, text/xml;q=0.9, */*;q=0.8"
+TR_URL = "https://translate.googleapis.com/translate_a/single?client=gtx&sl=auto&dt=t&tl=ko"
+
+# ───────────────────────── 필터 규칙 ─────────────────────────
+BREAKING_RE = re.compile(
+    r"^\W*(breaking|just in|live|urgent|alert|developing)\b\s*(news)?\s*[:\-–—|]"
+    r"|\bbreaking news\b|\blive updates?\b|\bdeveloping story\b|\bjust in\b(?! time)"
+    r"|速報|快讯|突发|快訊|突發|عاجل|eilmeldung|^urgent|alerte info|última hora|ultim'ora|מבזק", re.I)
+
+SPORTS_RE = re.compile(
+    r"\b(nfl|nba|nhl|mlb|mls|ncaa|wnba|wwe|ufc|pga|nascar|playoffs?|quarterback|qb|touchdowns?|field goal|"
+    r"halftime|overtime|season finale|bowl game|rebounds|three-pointers?|homers?|hat trick|innings?|no\. \d+|bowl|"
+    r"head coach|fired coach|sent off|premier league|la ?liga|\d-year (deal|contract)|\d+-season deal|contract with|"
+    r"bowl eligibility|tds|blowout|football|basketball|baseball|hockey|soccer|availability report|heisman|postgame|"
+    r"bundesliga|serie a|ligue 1|champions league|world cup|olympics?|grand slam|wimbledon|super bowl|world series|"
+    r"stanley cup|march madness|final four|as coach|j\.?league|npb|sumo|ohtani|grand prix|formula 1|f1|tennis|golf|"
+    r"marathon|figure skat\w*|rugby|cricket|boxing|volleyball|badminton|table tennis|striker|midfielder|goalkeeper|"
+    r"match report|derby|fifa|uefa|afc cup|asian cup|cba league|csl|pitcher|slugger|ryder cup|draft pick|"
+    r"rookie|nippon[- ]ham|yomiuri giants|hanshin|softbank hawks|samurai japan|b\.league|world baseball classic|"
+    r"qualifying|pole position|podium|beats champion|title race|verstappen|hamilton|leclerc|norris|antonelli|"
+    r"motogp|tour de france|ballon d'or|cfp|college football|big ten|big 12|sec championship|acc championship|"
+    r"facemask|penalty kick|ejection|ejected|knee injury|acl|\d+-game|game-winning|win streak|losing streak|"
+    r"playoff bid|bowl bid|transfer portal|recruit\w*|five-star|four-star|heupel|saban|kirby smart|ryan day)\b"
+    r"|日本ハム|ドラフト|阪神|巨人軍|ソフトバンク.{0,3}(ホークス|監督)|侍ジャパン|Ｊリーグ|Jリーグ|五輪|選手権"
+    r"|中超|国足|奥运|联赛|比赛|夺冠|球员|主教练|冠军|决赛|球队|进球|体育|\d+比\d+|女足|男足|狂胜|皇马|巴萨|英超|西甲|德甲|意甲"
+    r"|選手|試合|優勝|フィギュア|スケート|エキシビション|Ｂリーグ|Bリーグ|ゴルフ|競馬|ラグビー|テニス|卓球|駅伝|"
+    r"横綱|力士|大関|甲子園|プロ野球|メジャーリーグ|代表戦"
+    r"|مباراة|الدوري|منتخب|كأس العالم"
+    r"|\bOT\b|\bvs\.? |\bscores? \d+\b"
+    r"|\b(beats?|downs?|defeats?|tops|routs?|edges?|rallies|past|over|lead|leads)\b.*\b\d{1,3}-\d{1,3}\b"
+    r"|\b\d{1,3}-\d{1,3}\b.*\b(win|victory|loss|game)\b", re.I)
+
+TEAMS = set("""hawks celtics nets hornets bulls cavaliers cavs mavericks mavs nuggets pistons warriors rockets
+pacers clippers lakers grizzlies heat bucks timberwolves wolves pelicans knicks thunder magic 76ers sixers suns blazers
+kings spurs raptors jazz wizards cardinals falcons ravens bills panthers bears bengals browns cowboys broncos lions
+packers texans colts jaguars chiefs raiders chargers rams dolphins vikings patriots saints giants jets eagles steelers
+49ers niners seahawks buccaneers bucs titans commanders diamondbacks braves orioles cubs reds guardians rockies tigers
+astros royals angels dodgers marlins brewers twins mets yankees athletics phillies pirates padres mariners rays rangers
+nationals bruins sabres canadiens senators hurricanes blackhawks avalanche oilers flames kraken predators islanders
+flyers penguins sharks blues lightning canucks capitals
+crimson tide buckeyes wolverines bulldogs longhorns sooners gators seminoles volunteers vols trojans hoosiers
+boilermakers aggies razorbacks wildcats badgers nittany spartans hawkeyes cornhuskers jayhawks heels devils cougars
+utes buffaloes""".split())
+GAME_RE = re.compile(r"\b(win|wins|won|straight|streak|beat|beats|top|tops|loss|losses|game|season|coach|trade|"
+                     r"trades|signs|comeback|come back|rally|playoff|roster|injury|injured)\b", re.I)
+
+
+def is_sports(t):
+    if SPORTS_RE.search(t):
+        return True
+    raw = re.findall(r"[A-Za-z0-9]+", t)
+    n = len({w.lower() for w in raw} & TEAMS)
+    return n >= 2 or (n >= 1 and bool(GAME_RE.search(t)) and any(w[0].isupper() and w.lower() in TEAMS for w in raw))
+
+
+NOT_ARTICLE_RE = re.compile(
+    r"招标|采购|中标|公开招聘|竞价|成交公告|入札|puzzles?\b|crossword|sudoku|wordle|\bquiz\b"
+    r"|breaking news\s*[&|]|latest news today|\|\s*(latest|top) (news|stories)$|news: breaking news"
+    r"|^(jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]*\.? \d{1,2},? \d{4}$|^sitemap\b|show schedule"
+    r"|episode schedule|\b\d{1,2}/\d{1,2}/\d{2,4}$|\bobituary\b|^ask \w+ anything|^discuss together"
+    r"|^(today'?s )?(podcast|newsletter|crossword|horoscope)|^[\w'’ ]{0,30} with [A-Z][\w'’-]+ [A-Z][\w'’-]+$", re.I)
+
+MAJOR = set("""associated press|ap news|reuters|the new york times|new york times|the washington post|washington post|
+the wall street journal|wall street journal|wsj|usa today|los angeles times|cnn|fox news|abc news|cbs news|nbc news|
+ms now|msnbc|cnbc|npr|pbs|pbs newshour|bloomberg|bloomberg.com|politico|the hill|axios|new york post|time|newsweek|
+the atlantic|business insider|fortune|forbes|the guardian|bbc|bbc.com|bbc news|al jazeera|al jazeera english|
+yahoo news|yahoo finance|marketwatch|barron's|the daily beast|huffpost|vox|semafor|washington examiner|
+the washington times|washington times|newsmax|breitbart|daily caller|mediaite|the verge|techcrunch|variety|deadline|
+tmz|people|chicago tribune|boston globe|the boston globe|san francisco chronicle|miami herald|seattle times|
+the seattle times|houston chronicle|dallas morning news|fox business|roll call|propublica|the independent|independent|
+financial times|the economist|scotusblog|nhk|nhkニュース|nhk world|朝日新聞|朝日新聞デジタル|読売新聞|読売新聞オンライン|
+毎日新聞|日本経済新聞|日経|産経新聞|産経ニュース|東京新聞|共同通信|時事通信|時事ドットコム|tbs news dig|日テレnews|
+テレ朝news|fnnプライムオンライン|yahoo!ニュース|nikkei asia|the japan times|japan times|kyodo news|kyodo news+|
+the asahi shimbun|the mainichi|sky news|dw|dw.com|france 24|euronews|euronews.com|le monde|le monde.fr|le figaro|
+der spiegel|spiegel|die zeit|faz|el país|el pais|ansa|corriere della sera|the telegraph|telegraph|the times|
+politico europe|politico.eu|afp|afp.com|tass|kyiv independent|the kyiv independent|xinhua|xinhuanet|cgtn|
+global times|china daily|china daily global edition|people's daily online|south china morning post|scmp|caixin|
+新华网|人民网|央视网|环球网|凤凰网|澎湃新闻|times of israel|the times of israel|jerusalem post|the jerusalem post|
+haaretz|arab news|al arabiya|al arabiya english|the national|gulf news|khaleej times|middle east eye|al-monitor|
+anadolu agency|anadolu ajansı|daily sabah|tehran times|iran international|trt world|asharq al-awsat|
+asharq al-awsat english|ynetnews|i24news|the new arab|jns.org""".replace("\n", "").split("|"))
+
+ALIAS = {"nyt": "New York Times", "associated press": "AP News", "ap": "AP News",
+         "wsj": "Wall Street Journal", "ms now (구 msnbc)": "MS NOW", "msnbc": "MS NOW", "pbs newshour": "PBS",
+         "la times": "Los Angeles Times", "south china morning post": "SCMP"}
+
+
+def canon(name):
+    n = re.sub(r"^the\s+", "", name.strip(), flags=re.I)
+    return ALIAS.get(n.lower(), n)
+
+
+# ───────────────────────── 수집·해석 ─────────────────────────
+def fetch(url, data=None, timeout=20):
+    headers = {"User-Agent": UA, "Accept": ACCEPT}
+    if data is not None:
+        headers["Content-Type"] = "application/x-www-form-urlencoded;charset=UTF-8"
+    with urllib.request.urlopen(urllib.request.Request(url, data=data, headers=headers), timeout=timeout) as r:
+        return r.read()
+
+
+def local(tag):
+    return tag.rsplit("}", 1)[-1].lower()
+
+
+def child(el, *names):
+    for c in el:
+        if local(c.tag) in names:
+            return c
+    return None
+
+
+def text(el, *names):
+    c = child(el, *names)
+    return (c.text or "").strip() if c is not None and c.text else ""
+
+
+def strip_html(s):
+    return re.sub(r"\s+", " ", html.unescape(re.sub(r"<[^>]+>", " ", s or ""))).strip()
+
+
+def parse_date(s):
+    s = (s or "").strip()
+    if not s:
+        return None
+    d = None
+    try:
+        d = parsedate_to_datetime(s)
+    except (TypeError, ValueError, IndexError):
+        try:
+            d = datetime.fromisoformat(s.replace("Z", "+00:00"))
+        except ValueError:
+            return None
+    if d is None:
+        return None
+    if d.tzinfo is None:
+        d = d.replace(tzinfo=timezone.utc)
+    return d.timestamp()
+
+
+def parse_feed(data, feed):
+    root = ET.fromstring(data)
+    is_g = "news.google.com" in feed["url"]
+    out = []
+    for it in (e for e in root.iter() if local(e.tag) in ("item", "entry")):
+        title = strip_html(text(it, "title"))
+        desc = strip_html(text(it, "description", "summary", "content"))
+        link = text(it, "link")
+        if not link:
+            l = child(it, "link")
+            link = l.get("href", "") if l is not None else ""
+        ts = None
+        for n in ("pubdate", "published", "updated", "date", "issued"):
+            ts = parse_date(text(it, n))
+            if ts:
+                break
+        source = feed["name"]
+        if is_g:
+            pub = text(it, "source")
+            k = title.rfind(" - ")
+            if k > 0 and len(title) - k - 3 <= 40:
+                pub = pub or title[k + 3:].strip()
+                title = title[:k].strip()
+            if pub:
+                source = pub
+            if feed.get("major_only") and source.lower() not in MAJOR:
+                continue
+        else:
+            # "NBC News 정치" → "NBC News", "Die Zeit (독일)" → "Die Zeit"
+            source = re.sub(r"\s+[가-힣·]+$", "", re.sub(r"\s*\([가-힣·\s]+\)$", "", feed["name"])) or feed["name"]
+        source = canon(source)
+        if not title:
+            title = re.sub(r"https?://\S+", "", desc).strip()[:160]
+        title = re.sub(r"\s*https?://\S+", "", title).strip()
+        if len(title) < 8 or not ts or NOT_ARTICLE_RE.search(title) or is_sports(title):
+            continue
+        out.append({"title": title, "link": link, "time": ts, "source": source, "cat": feed["cat"],
+                    "breaking": bool(BREAKING_RE.search(title))})
+    return out
+
+
+def fetch_feed(feed):
+    for attempt in range(2):
+        try:
+            return parse_feed(fetch(feed["url"]), feed)
+        except Exception:  # noqa: BLE001 - 매체 하나 실패해도 계속
+            if attempt:
+                return None
+            time.sleep(1.5)
+    return None
+
+
+# ───────────────────────── 같은 사건 묶기 ─────────────────────────
+STOP = set("""a an the and or but if of to in on at by for from with without into onto over under about after
+before as is are was were be been being has have had do does did will would can could should may might must not no yes
+it its this that these those he she they we you i his her their our your them him us what which who whom whose when
+where why how than then there here also just more most some any all each new says said say report reports according
+amid via per up out off down latest update updates live video watch photos news breaking exclusive developing just
+inside""".split())
+COMMON_ENT = set("""trump biden us usa america american president white house new york state states united news
+fox cnn the gop democrat republican senate congress court police city county north south china chinese japan japanese
+europe european israel iran prime minister government""".split())
+CJK_RUN = re.compile(r"[぀-ヿ㐀-鿿豈-﫿가-힯]+")
+CJK = re.compile(r"[぀-ヿ㐀-鿿豈-﫿가-힯]")
+
+
+def stem(w):
+    for suf in ("ments", "ment", "ings", "ing", "ies", "ed", "es", "s"):
+        if len(w) > len(suf) + 3 and w.endswith(suf):
+            w = w[: -len(suf)] + ("y" if suf == "ies" else "")
+            break
+    return w[:-1] if len(w) > 4 and w.endswith("e") else w
+
+
+def tokens(title):
+    t = re.sub(r"'s\b", "", title.replace("’", "'"))
+    all_, ents = set(), set()
+    for run in CJK_RUN.findall(t):                      # 일본어·중국어: 두 글자씩
+        all_.update(run[i:i + 2] for i in range(len(run) - 1))
+    for w in re.findall(r"\w+", t):                     # 아랍어·히브리어 등
+        if not CJK.search(w) and re.search(r"[^\x00-\x7f]", w) and len(w) >= 3:
+            all_.add(w.lower())
+    words = re.findall(r"[A-Za-z0-9]+", t)
+    for i, raw in enumerate(words):
+        w = raw.lower()
+        if w in STOP or (len(w) < 3 and not w.isdigit()):
+            continue
+        s = stem(w)
+        all_.add(s)
+        upper = raw == raw.upper()
+        if w not in COMMON_ENT and ((raw[0].isupper() and not upper and i > 0) or
+                                    (upper and len(raw) >= 3 and re.search(r"[A-Z]", raw))):
+            ents.add(s)
+    return all_, ents
+
+
+def similar(a, b):
+    (ta, ea), (tb, eb) = a, b
+    if not ta or not tb:
+        return False
+    shared = len(ta & tb)
+    if shared < 3:
+        return False
+    jacc = shared / len(ta | tb)
+    over = shared / min(len(ta), len(tb))
+    if jacc >= 0.45 or (over >= 0.75 and shared >= 4) or (jacc >= 0.35 and shared >= 8):
+        return True
+    return len(ea & eb) >= 2 and jacc >= 0.2
+
+
+def cluster(items):
+    items = sorted(items, key=lambda x: x["time"])
+    clusters, index, seen = [], {}, {}
+    for it in items:
+        if it["link"] and it["link"] in seen:
+            clusters[seen[it["link"]]]["items"].append(it)
+            continue
+        it["tk"] = tokens(it["title"])
+        cands = set()
+        for t in it["tk"][0]:
+            cands.update(index.get(t, ()))
+        best = None
+        for ci in sorted(cands, reverse=True):
+            c = clusters[ci]
+            if it["time"] - c["last"] > 36 * 3600:
+                continue
+            if any(similar(it["tk"], m["tk"]) for m in c["items"] if "tk" in m):
+                best = ci
+                break
+        if best is None:
+            best = len(clusters)
+            clusters.append({"items": [], "first": it["time"], "last": it["time"]})
+        c = clusters[best]
+        c["items"].append(it)
+        c["first"], c["last"] = min(c["first"], it["time"]), max(c["last"], it["time"])
+        for t in it["tk"][0]:
+            index.setdefault(t, set()).add(best)
+        if it["link"]:
+            seen[it["link"]] = best
+    out = []
+    for c in sorted(clusters, key=lambda c: c["first"], reverse=True):
+        members, keys, sources = sorted(c["items"], key=lambda x: x["time"]), set(), []
+        for m in members:
+            k = (m["source"], m["title"])
+            if k not in keys:
+                keys.add(k)
+                sources.append(m)
+        out.append({"first": c["first"], "sources": sources, "breaking": any(m["breaking"] for m in members),
+                    "cats": sorted({m["cat"] for m in members}), "count": len({s["source"] for s in sources})})
+    return out
+
+
+# ───────────────────────── 번역 ─────────────────────────
+def is_ko(t):
+    n = len(re.findall(r"[가-힣]", t))
+    return n > 0 and n > len(t) * 0.3
+
+
+class Translator:
+    def __init__(self):
+        try:
+            with open(CACHE, encoding="utf-8") as f:
+                self.cache = json.load(f)
+        except (OSError, ValueError):
+            self.cache = {}
+        self.blocked = False
+        self.new = 0
+
+    def _chunk(self, lines):
+        data = urllib.parse.urlencode({"q": "\n".join(lines)}).encode()
+        res = json.loads(fetch(TR_URL, data=data, timeout=30))
+        out = [s.strip() for s in "".join(seg[0] for seg in res[0] if seg and seg[0]).split("\n")]
+        if len(out) != len(lines):
+            raise ValueError("줄 수 불일치")
+        return out
+
+    def _run(self, chunk):
+        if self.blocked:
+            return
+        try:
+            for s, k in zip(chunk, self._chunk(chunk)):
+                if k:
+                    self.cache[s] = k
+                    self.new += 1
+        except urllib.error.HTTPError as e:
+            if e.code == 429:
+                self.blocked = True   # 이번 실행은 번역 중단, 다음 실행 때 이어서
+                return
+            self._split(chunk)
+        except Exception:  # noqa: BLE001
+            self._split(chunk)
+
+    def _split(self, chunk):
+        if len(chunk) > 1:
+            h = len(chunk) // 2
+            self._run(chunk[:h])
+            self._run(chunk[h:])
+
+    def translate(self, titles):
+        todo = list(dict.fromkeys(t.replace("\n", " ") for t in titles
+                                  if not is_ko(t) and t.replace("\n", " ") not in self.cache))
+        chunks, cur, size = [], [], 0
+        for t in todo:
+            if cur and size + len(t) > 3500:
+                chunks.append(cur)
+                cur, size = [], 0
+            cur.append(t)
+            size += len(t) + 1
+        if cur:
+            chunks.append(cur)
+        with cf.ThreadPoolExecutor(3) as ex:
+            list(ex.map(self._run, chunks))
+
+    def ko(self, t):
+        return t if is_ko(t) else self.cache.get(t.replace("\n", " "), t)
+
+    def save(self, keep_titles):
+        # 지금 쓰는 제목 + 최근 번역만 남겨 파일이 무한히 커지지 않게
+        keep = {t.replace("\n", " ") for t in keep_titles}
+        items = list(self.cache.items())
+        slim = {k: v for k, v in items if k in keep}
+        for k, v in items[-8000:]:
+            slim.setdefault(k, v)
+        os.makedirs(os.path.dirname(CACHE), exist_ok=True)
+        with open(CACHE, "w", encoding="utf-8") as f:
+            json.dump(slim, f, ensure_ascii=False)
+
+
+# ───────────────────────── 실행 ─────────────────────────
+def main():
+    t0 = time.time()
+    feeds = json.load(open(FEEDS, encoding="utf-8"))
+    jobs = [(r, f) for r, fs in feeds.items() for f in fs]
+    with cf.ThreadPoolExecutor(24) as ex:
+        results = list(ex.map(lambda rf: fetch_feed(rf[1]), jobs))
+    now = time.time()
+    by_region = {r: {"items": [], "ok": 0, "total": len(fs)} for r, fs in feeds.items()}
+    for (r, _), res in zip(jobs, results):
+        if res is not None:
+            by_region[r]["ok"] += 1
+            by_region[r]["items"] += [i for i in res if now - HOURS * 3600 <= i["time"] <= now + 600]
+
+    tr = Translator()
+    stories_by_region, used = {}, []
+    for r, d in by_region.items():
+        stories = cluster(d["items"])[:MAX_STORIES]
+        stories_by_region[r] = stories
+        # 대표 제목 먼저, 그다음 묶인 다른 매체 제목
+        used += [s["sources"][0]["title"] for s in stories]
+    tr.translate(used)
+    rest = [m["title"] for st in stories_by_region.values() for s in st for m in s["sources"][1:]]
+    tr.translate(rest)
+    used += rest
+
+    os.makedirs(OUT, exist_ok=True)
+    updated = datetime.now(timezone.utc).isoformat(timespec="seconds")
+    for r, stories in stories_by_region.items():
+        d = by_region[r]
+        out = {"updated": updated, "ok": d["ok"], "total": d["total"], "articles": len(d["items"]),
+               "translation_paused": tr.blocked,
+               "stories": [{
+                   "time": int(s["first"]), "b": s["breaking"], "n": s["count"], "cats": s["cats"],
+                   "src": [{"s": m["source"], "t": m["title"], "k": tr.ko(m["title"]), "l": m["link"],
+                            "time": int(m["time"])} for m in s["sources"]],
+               } for s in stories]}
+        with open(os.path.join(OUT, f"{r}.json"), "w", encoding="utf-8") as f:
+            json.dump(out, f, ensure_ascii=False, separators=(",", ":"))
+    tr.save(used)
+    summary = {r: f"{d['ok']}/{d['total']} 매체, 기사 {len(d['items'])}, 사건 {len(stories_by_region[r])}"
+               for r, d in by_region.items()}
+    print(json.dumps(summary, ensure_ascii=False, indent=1))
+    print(f"새 번역 {tr.new}건{' (번역 제한으로 일부 보류)' if tr.blocked else ''} · {time.time() - t0:.0f}초")
+
+
+if __name__ == "__main__":
+    if hasattr(sys.stdout, "reconfigure"):
+        sys.stdout.reconfigure(encoding="utf-8")
+    main()
