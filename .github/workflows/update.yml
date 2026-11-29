@@ -1,4 +1,5 @@
 # 30분마다 뉴스를 모아 번역하고 GitHub Pages(웹앱)에 배포
+# (웹앱의 ⚡ 지금 수집 버튼은 workflow_dispatch 로 이 작업을 즉시 실행)
 name: news-update
 
 on:
@@ -18,12 +19,10 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
-  update:
+  # 1) 수집·묶기·번역 → 웹앱 파일 묶음 업로드
+  build:
     runs-on: ubuntu-latest
     timeout-minutes: 15
-    environment:
-      name: github-pages
-      url: ${{ steps.deployment.outputs.page_url }}
     steps:
       - uses: actions/checkout@v4
 
@@ -47,5 +46,15 @@ jobs:
       - uses: actions/upload-pages-artifact@v3
         with:
           path: docs
+
+  # 2) GitHub Pages 배포 (빌드와 분리: 업로드 처리가 끝난 뒤 배포되어 안정적)
+  deploy:
+    needs: build
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
       - id: deployment
         uses: actions/deploy-pages@v4
