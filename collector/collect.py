@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
 """세계 속보 수집기 (GitHub Actions에서 15분마다 실행).
 
-지역별(미국/일본/유럽/중국/중동) 주요 매체 피드를 모아
-  1) 스포츠·비기사 제외
+지역별(한국/미국/일본/유럽/중국/중동) 주요 매체 피드와 AI 기업 소식을 모아
+  1) 스포츠·연예·문화·비기사 제외
   2) 같은 사건 묶기
   3) 화면에 보일 제목을 한국어로 번역 (번역은 cache에 저장해 재사용)
 한 뒤 docs/data/<지역>.json 으로 저장한다. 폰의 웹앱은 이 파일만 읽는다.
@@ -39,7 +39,8 @@ TR_URL = "https://translate.googleapis.com/translate_a/single?client=gtx&dt=t&tl
 BREAKING_RE = re.compile(
     r"^\W*(breaking|just in|live|urgent|alert|developing)\b\s*(news)?\s*[:\-–—|]"
     r"|\bbreaking news\b|\blive updates?\b|\bdeveloping story\b|\bjust in\b(?! time)"
-    r"|速報|快讯|突发|快訊|突發|عاجل|eilmeldung|^urgent|alerte info|última hora|ultim'ora|מבזק", re.I)
+    r"|速報|快讯|突发|快訊|突發|عاجل|eilmeldung|^urgent|alerte info|última hora|ultim'ora|מבזק"
+    r"|\[\s*(속보|긴급|1보)\s*\]|^\s*(속보|긴급)\s*[:\-–—|]", re.I)
 
 SPORTS_RE = re.compile(
     r"\b(nfl|nba|nhl|mlb|mls|ncaa|wnba|wwe|ufc|pga|nascar|playoffs?|quarterback|qb|touchdowns?|field goal|"
@@ -62,6 +63,9 @@ SPORTS_RE = re.compile(
     r"横綱|力士|大関|甲子園|プロ野球|メジャーリーグ|代表戦|なでしこ|スタメン|ベンチ入り|先発|戦力外|移籍|"
     r"W杯|ワールドカップ|日本代表|監督就任|引退試合"
     r"|مباراة|الدوري|منتخب|كأس العالم"
+    r"|야구|축구|농구|배구|골프|KBO|K리그|프로야구|프로축구|홈런|득점|결승전|준결승|올림픽|월드컵|국가대표팀|e스포츠|"
+    r"손흥민|이강인|김민재|이정후|김하성|류현진|오타니|감독 선임|투수|타자|골키퍼|챔피언스리그|프리미어리그|"
+    r"\d+경기|\d+연승|\d+연패|\d+승\b|선두 질주|바둑|프로기사|씨름|체육"
     r"|\bOT\b|\bvs\.? |\bscores? \d+\b"
     r"|\b(beats?|downs?|defeats?|tops|routs?|edges?|rallies|past|over|lead|leads)\b.*\b\d{1,3}-\d{1,3}\b"
     r"|\b\d{1,3}-\d{1,3}\b.*\b(win|victory|loss|game)\b", re.I)
@@ -96,7 +100,44 @@ def is_sports(t):
     return n >= 2 or (n >= 1 and bool(GAME_RE.search(t)) and any(w[0].isupper() and w.lower() in TEAMS for w in raw))
 
 
+# 연예·문화계 소식 (영화·음악·드라마·연예인·시상식·공연·전시 등) → 빼기
+CULTURE_RE = re.compile(
+    r"\b(celebrit\w*|hollywood|box office|oscars?|academy awards?|grammys?|emmys?|golden globes?|tony awards?|"
+    r"bafta|red carpet|music video|album|concert(?! with)|world tour|k-?pop|bts|blackpink|taylor swift|beyonc[eé]|"
+    r"kardashians?|actress|movie|films?|film festival|cannes|sundance|sitcom|reality[- ](tv|show|star)|tv series|"
+    r"netflix series|broadway|musical|met gala|fashion week|rapper|singer|songwriter|pop star|rock star|"
+    r"supermodel|eurovision|tiktok star|influencer|royal baby|horoscope|recipe|gallery|art exhibition|"
+    r"kino|schauspieler\w*|cinéma|acteur|actrice|película|actriz|cantante|chanteu\w+)\b"
+    r"|(?<!state )(?<!bad )(?<!threat )(?<!non-state )\bactors?\b"
+    r"|연예|배우(?![자다고는며기면])|가수(?!요)|아이돌|걸그룹|보이그룹|드라마|영화(?!진흥)|예능|시청률|박스오피스|관객|개봉|컴백|앨범|뮤직비디오|"
+    r"콘서트|팬미팅|열애|결혼 발표|뮤지컬|전시회|공연|K팝|케이팝|방탄소년단|블랙핑크|뉴진스|오디션|화보|레드카펫|"
+    r"시상식|영화제|넷플릭스 시리즈|웹툰|트로트|패션위크|보컬|흥행|팝스타|축제|피규어"
+    r"|芸能|俳優|女優|歌手|アイドル|ドラマ|映画|主演|アルバム|コンサート|紅白|声優|アニメ|お笑い|タレント|熱愛|結婚を発表"
+    r"|娱乐|演员|电影|票房|综艺|演唱会|艺人|偶像|电视剧|影视|导演", re.I)
+
+
+def is_culture(t):
+    return bool(CULTURE_RE.search(t))
+
+
+# AI 관련 기업·기술 소식 (AI 기업 속보 탭에 들어갈 기사)
+AI_UPPER_RE = re.compile(r"(?<![A-Za-z])(AI|A\.I\.|AGI|LLMs?|GPUs?|HBM)(?![A-Za-z])")   # 대문자만
+AI_RE = re.compile(
+    r"\b(artificial intelligence|generative|chatbots?|openai|chatgpt|gpt-?\d\w*|sora|anthropic|gemini|"
+    r"deepmind|nvidia|copilot|xai|grok|mistral|deepseek|qwen|perplexity|hugging ?face|llama ?\d|"
+    r"claude (ai|code|opus|sonnet|haiku|\d)|"
+    r"superintelligence|data cent(er|re)s?|blackwell|tsmc|altman|jensen huang|amodei|nadella|pichai|stargate|"
+    r"coreweave|scale ai|cohere|midjourney|humanoids?|robotaxis?|waymo|machine learning|ai chips?)\b"
+    r"|인공지능|생성형|챗GPT|챗지피티|오픈AI|엔비디아|앤트로픽|제미나이|딥시크|하이퍼클로바|데이터센터|휴머노이드"
+    r"|人工知能|生成AI|人工智能|大模型|英伟达", re.I)
+
+
+def is_ai(t):
+    return bool(AI_UPPER_RE.search(t) or AI_RE.search(t))
+
+
 NOT_ARTICLE_RE = re.compile(
+    r"\[\s*(포토|사진|영상|부고|부음|인사|오늘의 운세|날씨|그래픽|카드뉴스|화보)\s*\]|오늘의 운세|^\s*\[?부고\]?|"
     r"招标|采购|中标|公开招聘|竞价|成交公告|入札|puzzles?\b|crossword|sudoku|wordle|\bquiz\b"
     r"|breaking news\s*[&|]|latest news today|\|\s*(latest|top) (news|stories)$|news: breaking news|^-\s|breaking news and latest headlines|latest headlines, u\.?s\.? news"
     r"|^(jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]*\.? \d{1,2},? \d{4}$|^sitemap\b|show schedule"
@@ -121,7 +162,13 @@ global times|china daily|china daily global edition|people's daily online|south 
 新华网|人民网|央视网|环球网|凤凰网|澎湃新闻|times of israel|the times of israel|jerusalem post|the jerusalem post|
 haaretz|arab news|al arabiya|al arabiya english|the national|gulf news|khaleej times|middle east eye|al-monitor|
 anadolu agency|anadolu ajansı|daily sabah|tehran times|iran international|trt world|asharq al-awsat|
-asharq al-awsat english|ynetnews|i24news|the new arab|jns.org""".replace("\n", "").split("|"))
+asharq al-awsat english|ynetnews|i24news|the new arab|jns.org|
+연합뉴스|연합뉴스tv|yonhap news agency|yonhap|kbs|kbs 뉴스|mbc|mbc 뉴스|sbs|sbs 뉴스|jtbc|jtbc news|jtbc 뉴스|ytn|채널a|
+mbn|조선일보|중앙일보|동아일보|한겨레|경향신문|한국일보|뉴시스|뉴스1|한국경제|한경닷컴|매일경제|매일경제 신문|서울경제|
+머니투데이|국민일보|세계일보|서울신문|문화일보|노컷뉴스|오마이뉴스|프레시안|이데일리|아시아경제|헤럴드경제|파이낸셜뉴스|
+조선비즈|전자신문|zdnet korea|지디넷코리아|디지털데일리|the korea herald|korea herald|korea joongang daily|
+the korea times|korea times|wired|ars technica|venturebeat|the information|engadget|zdnet|mit technology review|
+siliconangle|tom's hardware|cnet|9to5mac|9to5google|the register|digitimes|datacenterdynamics""".replace("\n", "").split("|"))
 
 ALIAS = {"nyt": "New York Times", "associated press": "AP News", "ap": "AP News",
          "wsj": "Wall Street Journal", "ms now (구 msnbc)": "MS NOW", "msnbc": "MS NOW", "pbs newshour": "PBS",
@@ -215,7 +262,7 @@ def parse_feed(data, feed):
         if not title:
             title = re.sub(r"https?://\S+", "", desc).strip()[:160]
         title = re.sub(r"\s*https?://\S+", "", title).strip()
-        if len(title) < 8 or not ts or NOT_ARTICLE_RE.search(title) or is_sports(title):
+        if len(title) < 8 or not ts or NOT_ARTICLE_RE.search(title) or is_sports(title) or is_culture(title):
             continue
         out.append({"title": title, "link": link, "time": ts, "source": source, "cat": feed["cat"],
                     "breaking": bool(BREAKING_RE.search(title))})
@@ -502,7 +549,8 @@ BREAKING_MAX = 60
 
 def merge_breaking(stories_by_region):
     """지역별 속보(속보 표시 또는 3개 매체 이상)를 모아 같은 사건은 지역을 합쳐 하나로."""
-    picked = [(r, s) for r, st in stories_by_region.items() for s in st if s["breaking"] or s["count"] >= 3]
+    picked = [(r, s) for r, st in stories_by_region.items() if r != "ai"     # AI 탭은 주제별 모음이라 제외
+              for s in st if s["breaking"] or s["count"] >= 3]
     picked.sort(key=lambda rs: rs[1]["first"], reverse=True)
     groups = []
     for r, s in picked:
@@ -545,6 +593,11 @@ def main():
         if res is not None:
             by_region[r]["ok"] += 1
             by_region[r]["items"] += [i for i in res if now - HOURS * 3600 <= i["time"] <= now + 600]
+    # AI 기업 속보: AI 전용 피드 중 AI 관련 제목(기업 공식 발표는 전부) + 다른 지역 기사 중 AI 관련 제목
+    if "ai" in by_region:
+        ai = by_region["ai"]
+        ai["items"] = [i for i in ai["items"] if i["cat"] == "기업 발표" or is_ai(i["title"])]
+        ai["items"] += [dict(i) for r, d in by_region.items() if r != "ai" for i in d["items"] if is_ai(i["title"])]
 
     tr = Translator()
     stories_by_region, used = {}, []
