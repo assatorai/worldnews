@@ -10,4 +10,9 @@
 - `.github/workflows/update.yml` — 30분마다 자동 실행·배포
 - `.github/workflows/keepalive.yml` — 60일 무활동 시 예약 실행이 멈추지 않도록 월 1회 빈 커밋
 
-수동 실행: 저장소 **Actions → news-update → Run workflow**
+수동 실행:
+- 웹앱의 **⚡ 지금 수집** 버튼 (처음 한 번 GitHub 키 등록 필요, 길게 누르면 키 변경·삭제)
+- 또는 저장소 **Actions → news-update → Run workflow**
+
+번역: 제목 언어(영·독·불·스·이·일·중·아랍 등)를 구분해 언어별로 번역하고,
+덜 번역된 결과(원문이 많이 남은 것)는 버리고 한 줄씩 다시 번역합니다.
