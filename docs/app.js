@@ -96,10 +96,9 @@ function switchRegion(r, dir) {
     load(false);
     list.style.transition = 'none';
     list.style.transform = `translateX(${dir * 35}%)`;
-    requestAnimationFrame(() => requestAnimationFrame(() => {
-      list.style.transition = 'transform .2s ease-out, opacity .2s';
-      resetSwipe();
-    }));
+    void list.offsetWidth;   // 위치를 먼저 확정한 뒤 제자리로 미끄러져 들어오게
+    list.style.transition = 'transform .2s ease-out, opacity .2s';
+    resetSwipe();
   }, 150);
 }
 function resetSwipe() { const l = $('#list'); l.style.transform = ''; l.style.opacity = ''; }
