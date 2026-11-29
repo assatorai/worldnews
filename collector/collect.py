@@ -65,7 +65,8 @@ SPORTS_RE = re.compile(
     r"|مباراة|الدوري|منتخب|كأس العالم"
     r"|야구|축구|농구|배구|골프|KBO|K리그|프로야구|프로축구|홈런|득점|결승전|준결승|올림픽|월드컵|국가대표팀|e스포츠|"
     r"손흥민|이강인|김민재|이정후|김하성|류현진|오타니|감독 선임|투수|타자|골키퍼|챔피언스리그|프리미어리그|"
-    r"\d+경기|\d+연승|\d+연패|\d+승\b|선두 질주|바둑|프로기사|씨름|체육"
+    r"\d+경기|\d+연승|\d+연패|\d+승\b|선두 질주|바둑|프로기사|씨름|체육|윈터리그|강속구|무실점|마운드|불펜|"
+    r"バレー|Vリーグ|春高|\bboxen\b"
     r"|\bOT\b|\bvs\.? |\bscores? \d+\b"
     r"|\b(beats?|downs?|defeats?|tops|routs?|edges?|rallies|past|over|lead|leads)\b.*\b\d{1,3}-\d{1,3}\b"
     r"|\b\d{1,3}-\d{1,3}\b.*\b(win|victory|loss|game)\b", re.I)
@@ -138,6 +139,7 @@ def is_ai(t):
 
 NOT_ARTICLE_RE = re.compile(
     r"\[\s*(포토|사진|영상|부고|부음|인사|오늘의 운세|날씨|그래픽|카드뉴스|화보)\s*\]|오늘의 운세|^\s*\[?부고\]?|"
+    r"^\s*\d*\s*[A-Za-z가-힣]{1,6}\s*뉴스\s*$|"
     r"招标|采购|中标|公开招聘|竞价|成交公告|入札|puzzles?\b|crossword|sudoku|wordle|\bquiz\b"
     r"|breaking news\s*[&|]|latest news today|\|\s*(latest|top) (news|stories)$|news: breaking news|^-\s|breaking news and latest headlines|latest headlines, u\.?s\.? news"
     r"|^(jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]*\.? \d{1,2},? \d{4}$|^sitemap\b|show schedule"
@@ -264,6 +266,9 @@ def parse_feed(data, feed):
         title = re.sub(r"\s*https?://\S+", "", title).strip()
         if len(title) < 8 or not ts or NOT_ARTICLE_RE.search(title) or is_sports(title) or is_culture(title):
             continue
+        # "United Kingdom", "تكنولوجيا" 같은 분류 이름(두 단어 이하)은 기사가 아님 (한·중·일 제목은 띄어쓰기가 적어 제외)
+        if not CJK.search(title) and len(title.split()) < 3:
+            continue
         out.append({"title": title, "link": link, "time": ts, "source": source, "cat": feed["cat"],
                     "breaking": bool(BREAKING_RE.search(title))})
     return out
@@ -386,13 +391,14 @@ def is_ko(t):
     return n > 0 and n > len(t) * 0.3
 
 
-LANG_WORDS = {
-    "en": "the and of to in for on with is at from after over says by as".split(),
+LANG_WORDS = {   # 점수가 같으면 앞쪽 언어로 (영어는 맨 뒤: "in" 처럼 겹치는 단어 때문에 네덜란드어가 영어로 잡히지 않게)
     "de": "der die das und nicht mit für auf ist ein eine zu im den von bei nach wird über".split(),
     "fr": "le la les des et une un du pour dans est sur au aux avec pas qui par".split(),
     "es": "el la los las del y en un una para con que por se al más tras".split(),
     "it": "il lo gli della di e che per un una con non sono nel alla dal".split(),
-    "nl": "de het een en van niet voor met op zijn naar bij om ook".split(),
+    "nl": "de het een en van niet voor met op zijn naar bij om ook door tijdens wordt worden heeft na uit"
+          " over nog meer dan".split(),
+    "en": "the and of to in for on with is at from after over says by as".split(),
 }
 
 
@@ -424,6 +430,10 @@ def good_ko(src, ko):
     """번역 결과 검사: 원문 그대로이거나, 한글보다 일본어·한자·아랍 문자 등이 많이 남았으면 실패로 본다."""
     if not ko or ko == src:
         return False
+    # 번역이 중간에 잘린 경우 (예: 일본어 긴 제목 → 「와우!)
+    # (영어 등 라틴 문자는 한국어로 바꾸면 원래 많이 짧아지므로 기준을 낮게)
+    if len(src) >= 20 and len(ko) < len(src) * (0.3 if CJK.search(src) else 0.18):
+        return False
     hangul = len(re.findall(r"[가-힣]", ko))
     foreign = len(re.findall(r"[぀-ヿ一-鿿؀-ۿ֐-׿Ѐ-ӿ]", ko))
     latin_words = len(re.findall(r"[A-Za-z]{4,}", ko))
@@ -431,9 +441,11 @@ def good_ko(src, ko):
         return False
     # 라틴 문자 원문(영·불·독·이·스)이 덜 번역되어 소문자 일반 단어가 그대로 남은 경우
     # (대문자로 시작하는 고유명사·약어는 그대로 남아도 정상)
-    src_low = set(re.findall(r"\b[a-zà-ÿ][a-zà-ÿ']+\b", src))
-    copied = [w for w in re.findall(r"\b[a-zà-ÿ][a-zà-ÿ']+\b", ko) if w in src_low]
-    if len(copied) >= 3 or (len(copied) >= 2 and any(w in FUNCTION_WORDS for w in copied)):
+    # 단어 경계는 라틴 문자 기준 (한글 조사가 붙은 "kanaal의" 도 원문 단어로 잡히게)
+    word = r"(?<![A-Za-zà-ÿ'])[a-zà-ÿ][a-zà-ÿ']+(?![A-Za-zà-ÿ'])"
+    src_low = set(re.findall(word, src))
+    copied = [w for w in re.findall(word, ko) if w in src_low]
+    if len(copied) >= 2:
         return False
     return hangul >= 2 or latin_words <= 1
 
