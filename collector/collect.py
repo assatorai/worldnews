@@ -360,6 +360,18 @@ def guess_lang(t):
     return best if score[best] > 0 else "auto"
 
 
+def good_ko(src, ko):
+    """번역 결과 검사: 원문 그대로이거나, 한글보다 일본어·한자·아랍 문자 등이 많이 남았으면 실패로 본다."""
+    if not ko or ko == src:
+        return False
+    hangul = len(re.findall(r"[가-힣]", ko))
+    foreign = len(re.findall(r"[぀-ヿ一-鿿؀-ۿ֐-׿Ѐ-ӿ]", ko))
+    latin_words = len(re.findall(r"[A-Za-z]{4,}", ko))
+    if foreign > hangul * 0.25:
+        return False
+    return hangul >= 2 or latin_words <= 1
+
+
 class Translator:
     def __init__(self):
         try:
@@ -367,8 +379,8 @@ class Translator:
                 self.cache = json.load(f)
         except (OSError, ValueError):
             self.cache = {}
-        # 예전 실행에서 번역이 안 된 채(원문 그대로) 저장된 항목은 버리고 다시 번역
-        self.cache = {k: v for k, v in self.cache.items() if v and v != k}
+        # 예전 실행에서 번역이 덜 된 채 저장된 항목은 버리고 다시 번역
+        self.cache = {k: v for k, v in self.cache.items() if good_ko(k, v)}
         self.retry = []
         self.blocked = False
         self.new = 0
@@ -401,11 +413,11 @@ class Translator:
             else:
                 res = self._chunk(chunk, sl)
             for s, k in zip(chunk, res):
-                if k and k != s:
+                if good_ko(s, k):
                     self.cache[s] = k
                     self.new += 1
-                elif sl != "auto":
-                    self.retry.append(s)     # 원문 그대로 돌아오면 언어 자동 감지로 한 번 더
+                elif len(chunk) > 1 or sl != "auto":
+                    self.retry.append(s)     # 덜 번역되면 한 줄씩(자동 감지) 다시
         except urllib.error.HTTPError as e:
             if e.code == 429:
                 self.blocked = True   # 이번 실행은 번역 중단, 다음 실행 때 이어서
@@ -509,7 +521,7 @@ def main():
                for r, d in by_region.items()}
     print(json.dumps(summary, ensure_ascii=False, indent=1))
     shown = [m["title"] for st in stories_by_region.values() for s in st for m in s["sources"]]
-    missing = sum(1 for t in shown if tr.ko(t) == t and not is_ko(t))
+    missing = sum(1 for t in shown if not is_ko(t) and not good_ko(t, tr.ko(t)))
     print(f"새 번역 {tr.new}건 · 미번역 {missing}/{len(shown)}{' (번역 제한으로 일부 보류)' if tr.blocked else ''}"
           f" · {time.time() - t0:.0f}초")
     if tr.errors:
