@@ -139,7 +139,8 @@ def is_ai(t):
 
 NOT_ARTICLE_RE = re.compile(
     r"\[\s*(포토|사진|영상|부고|부음|인사|오늘의 운세|날씨|그래픽|카드뉴스|화보)\s*\]|오늘의 운세|^\s*\[?부고\]?|"
-    r"^\s*\d*\s*[A-Za-z가-힣]{1,6}\s*뉴스\s*$|"
+    r"^\s*\d*\s*[A-Za-z가-힣]{1,6}\s*뉴스\s*$|^my fan picks|^(the )?week in (photos|pictures)$|^photos? of the (day|week)$|"
+    r"^(in )?photos:?$|^(today'?s|daily) (briefing|digest)$|"
     r"招标|采购|中标|公开招聘|竞价|成交公告|入札|puzzles?\b|crossword|sudoku|wordle|\bquiz\b"
     r"|breaking news\s*[&|]|latest news today|\|\s*(latest|top) (news|stories)$|news: breaking news|^-\s|breaking news and latest headlines|latest headlines, u\.?s\.? news"
     r"|^(jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]*\.? \d{1,2},? \d{4}$|^sitemap\b|show schedule"
@@ -539,6 +540,30 @@ class Translator:
         again, self.retry = list(dict.fromkeys(self.retry))[:400], []
         with cf.ThreadPoolExecutor(3) as ex:
             list(ex.map(lambda t: self._run(("auto", [t])), again))
+        # 그래도 실패한 제목 (주로 「」!… 가 많은 일본어 제목이 중간에 잘림): 문장부호를 쉼표로 바꿔 한 번 더
+        last = [t for t in again if t not in self.cache][:100]
+        with cf.ThreadPoolExecutor(3) as ex:
+            list(ex.map(self._fallback, last))
+
+    def _fallback(self, t):
+        if self.blocked:
+            return
+        clean = re.sub(r"\s*[「」『』【】!！?？…]+\s*", ", ", t).strip(", ")
+        try:
+            k = self._request([clean], guess_lang(t)).replace("\n", " ").strip()
+        except urllib.error.HTTPError as e:
+            if e.code == 429:
+                self.blocked = True
+            self._err(f"HTTP {e.code}", t)
+            return
+        except Exception as e:  # noqa: BLE001
+            self._err(type(e).__name__, f"{e} | {t}")
+            return
+        if good_ko(t, k):
+            self.cache[t] = k
+            self.new += 1
+        else:
+            self._err("번역 품질 미달", f"{t[:60]} => {k[:60]}")
 
     def ko(self, t):
         return t if is_ko(t) else self.cache.get(t.replace("\n", " "), t)
