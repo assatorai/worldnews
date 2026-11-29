@@ -1,0 +1,51 @@
+# 30분마다 뉴스를 모아 번역하고 GitHub Pages(웹앱)에 배포
+name: news-update
+
+on:
+  schedule:
+    - cron: "7,37 * * * *"   # 매시 7분·37분 (정각은 GitHub가 붐벼서 늦어지기 쉬움)
+  workflow_dispatch:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+
+concurrency:
+  group: pages
+  cancel-in-progress: false
+
+jobs:
+  update:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - uses: actions/checkout@v4
+
+      # 번역 저장본 불러오기 (이미 번역한 제목은 다시 번역하지 않음)
+      - uses: actions/cache/restore@v4
+        with:
+          path: collector/cache
+          key: tr-${{ github.run_id }}
+          restore-keys: tr-
+
+      - name: 뉴스 수집·묶기·번역
+        run: python3 collector/collect.py
+
+      - uses: actions/cache/save@v4
+        if: always()
+        with:
+          path: collector/cache
+          key: tr-${{ github.run_id }}
+
+      - uses: actions/configure-pages@v5
+      - uses: actions/upload-pages-artifact@v3
+        with:
+          path: docs
+      - id: deployment
+        uses: actions/deploy-pages@v4
