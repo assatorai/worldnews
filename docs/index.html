@@ -59,7 +59,9 @@ dialog .btns{display:flex;gap:6px;justify-content:flex-end;flex-wrap:wrap;margin
 #regions .chip{font-weight:600;font-size:15px;padding:8px 15px}
 .meta{color:var(--muted);font-size:12px;padding:8px 12px 0;max-width:1400px;margin:0 auto}
 main{padding:6px 12px calc(env(safe-area-inset-bottom) + 40px);max-width:1400px;margin:0 auto;
-  display:grid;grid-template-columns:1fr;gap:8px;align-items:start}
+  display:grid;grid-template-columns:1fr;gap:8px;align-items:start;
+  touch-action:pan-y;will-change:transform}   /* 세로 스크롤은 브라우저가, 좌우 밀기는 앱이 처리 */
+body{overflow-x:clip}   /* 밀 때 옆으로 삐져나온 부분 숨김 (세로 스크롤·고정 머리글은 그대로) */
 /* 폴드5 펼친 화면(내부 디스플레이)·태블릿: 2~3단 */
 @media (min-width:600px){ main{grid-template-columns:repeat(2,minmax(0,1fr));gap:10px}
   header,.meta,main{padding-left:16px;padding-right:16px} }
@@ -136,6 +138,6 @@ body.show-orig .orig{display:block}
     </div>
   </form>
 </dialog>
-<script src="app.js?v=5"></script>
+<script src="app.js?v=6"></script>
 </body>
 </html>
