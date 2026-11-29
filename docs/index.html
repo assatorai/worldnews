@@ -1,0 +1,103 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="color-scheme" content="light dark">
+<!-- 개인용: 구글·네이버·빙 등 검색 엔진에 노출하지 않음 (검색 결과·미리보기·저장본 모두 금지) -->
+<meta name="robots" content="noindex, nofollow, noarchive, nosnippet, noimageindex">
+<meta name="googlebot" content="noindex, nofollow">
+<meta name="Yeti" content="noindex, nofollow">
+<meta name="theme-color" content="#f6f7f9" media="(prefers-color-scheme: light)">
+<meta name="theme-color" content="#0f1115" media="(prefers-color-scheme: dark)">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="세계 속보">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="icon" href="icon-192.png">
+<link rel="apple-touch-icon" href="icon-192.png">
+<title>세계 속보</title>
+<style>
+:root{
+  --bg:#f6f7f9; --card:#fff; --ink:#14171c; --muted:#646b76; --line:#e3e6ea;
+  --accent:#2457d6; --hot:#d92d20; --chip:#eef1f5; --chip-on:#14171c; --chip-on-ink:#fff;
+}
+@media (prefers-color-scheme: dark){
+  :root{ --bg:#0f1115; --card:#181b21; --ink:#e9ecf1; --muted:#9aa3af; --line:#272b33;
+    --accent:#7aa2ff; --hot:#ff6b5e; --chip:#22262e; --chip-on:#e9ecf1; --chip-on-ink:#0f1115; }
+}
+*{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
+html,body{background:var(--bg)}
+body{margin:0;color:var(--ink);font:15px/1.45 system-ui,-apple-system,"Noto Sans KR","Samsung One",sans-serif;
+  -webkit-text-size-adjust:100%;padding-left:env(safe-area-inset-left);padding-right:env(safe-area-inset-right)}
+header{position:sticky;top:0;z-index:5;background:var(--bg);border-bottom:1px solid var(--line);
+  padding:calc(env(safe-area-inset-top) + 8px) 12px 8px}
+.top{display:flex;align-items:center;gap:8px;max-width:1400px;margin:0 auto}
+h1{font-size:18px;margin:0;flex:1;letter-spacing:-.01em}
+button{font:inherit;color:inherit;cursor:pointer}
+.icon{border:1px solid var(--line);background:var(--card);border-radius:12px;min-width:44px;height:40px;font-size:18px}
+.icon.busy{animation:r 1s linear infinite}
+.rows{max-width:1400px;margin:0 auto}
+.row{display:flex;gap:6px;overflow-x:auto;scrollbar-width:none;padding:8px 0 0}
+.row::-webkit-scrollbar{display:none}
+.chip{flex:none;border:0;background:var(--chip);border-radius:999px;padding:7px 13px;font-size:14px;min-height:36px}
+.chip.on{background:var(--chip-on);color:var(--chip-on-ink)}
+.chip.hot.on{background:var(--hot);color:#fff}
+#regions .chip{font-weight:600;font-size:15px;padding:8px 15px}
+.meta{color:var(--muted);font-size:12px;padding:8px 12px 0;max-width:1400px;margin:0 auto}
+main{padding:6px 12px calc(env(safe-area-inset-bottom) + 40px);max-width:1400px;margin:0 auto;
+  display:grid;grid-template-columns:1fr;gap:8px;align-items:start}
+/* 폴드5 펼친 화면(내부 디스플레이)·태블릿: 2~3단 */
+@media (min-width:600px){ main{grid-template-columns:repeat(2,minmax(0,1fr));gap:10px}
+  header,.meta,main{padding-left:16px;padding-right:16px} }
+@media (min-width:1000px){ main{grid-template-columns:repeat(3,minmax(0,1fr))} }
+.story{background:var(--card);border:1px solid var(--line);border-radius:14px;padding:12px 14px;min-width:0}
+.when{display:flex;gap:6px;align-items:center;color:var(--muted);font-size:12px;margin-bottom:4px;flex-wrap:wrap}
+.badge{font-size:11px;font-weight:700;border-radius:5px;padding:1px 6px;background:var(--hot);color:#fff}
+.cat{font-size:11px;border-radius:5px;padding:1px 6px;background:var(--chip)}
+.src-name:before{content:"· "}
+.title{font-weight:600;font-size:16px;color:var(--ink);text-decoration:none;display:block;word-break:keep-all;overflow-wrap:anywhere}
+.title:active{opacity:.6}
+details{margin-top:6px}
+summary{color:var(--accent);font-size:13px;cursor:pointer;list-style:none;padding:4px 0}
+summary::-webkit-details-marker{display:none}
+.src{border-top:1px solid var(--line);padding:7px 0;font-size:13.5px;word-break:keep-all;overflow-wrap:anywhere}
+.src a{color:var(--ink);text-decoration:none}
+.src b{color:var(--muted);font-weight:600;margin-right:4px}
+.src time{color:var(--muted);font-size:12px;margin-left:4px}
+.orig{display:none;color:var(--muted);font-size:12.5px;margin-top:2px;overflow-wrap:anywhere}
+body.show-orig .orig{display:block}
+.empty{color:var(--muted);text-align:center;padding:48px 0;grid-column:1/-1;line-height:1.8}
+.spin{display:inline-block;animation:r 1s linear infinite;font-size:22px}
+@keyframes r{to{transform:rotate(360deg)}}
+</style>
+</head>
+<body>
+<header>
+  <div class="top">
+    <h1>🌐 세계 속보</h1>
+    <button class="icon" id="refresh" aria-label="새로고침">↻</button>
+  </div>
+  <div class="rows">
+    <div class="row" id="regions">
+      <button class="chip on" data-r="us">🇺🇸 미국</button>
+      <button class="chip" data-r="jp">🇯🇵 일본</button>
+      <button class="chip" data-r="eu">🇪🇺 유럽</button>
+      <button class="chip" data-r="cn">🇨🇳 중국</button>
+      <button class="chip" data-r="me">🌙 중동</button>
+    </div>
+    <div class="row" id="filters">
+      <button class="chip hot" id="breaking">🔴 속보만</button>
+      <button class="chip" data-c="방송">방송</button>
+      <button class="chip" data-c="신문·통신">신문·통신</button>
+      <button class="chip" data-c="정부">정부</button>
+      <button class="chip" data-c="소셜">소셜</button>
+      <button class="chip" id="orig">원문 보기</button>
+    </div>
+  </div>
+</header>
+<div class="meta" id="meta"></div>
+<main id="list"><div class="empty"><span class="spin">↻</span><br>불러오는 중…</div></main>
+<script src="app.js"></script>
+</body>
+</html>
