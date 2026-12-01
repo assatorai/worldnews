@@ -1,11 +1,12 @@
 #!/usr/bin/env python3
-"""세계 속보 수집기 (GitHub Actions에서 15분마다 실행).
+"""G20 속보 수집기 (GitHub Actions에서 30분마다 실행).
 
-지역별(한국/미국/일본/유럽/중국/중동) 주요 매체 피드와 AI 기업 소식을 모아
+G20 회원국(+EU·아프리카연합)의 대표 방송·신문·통신·금융 매체와 국회·국방 발표를 모아
   1) 스포츠·연예·문화·비기사 제외
   2) 같은 사건 묶기
-  3) 화면에 보일 제목을 한국어로 번역 (번역은 cache에 저장해 재사용)
-한 뒤 docs/data/<지역>.json 으로 저장한다. 폰의 웹앱은 이 파일만 읽는다.
+  3) 속보(속보 표시·여러 매체 보도·국회/국방 발표)를 골라 최신순 50개
+  4) 그 50개 헤드라인만 한국어로 번역 (번역은 cache에 저장해 재사용)
+한 뒤 docs/data/g20.json 으로 저장한다. 폰의 웹앱은 이 파일만 읽는다.
 
 표준 라이브러리만 사용:  python collector/collect.py
 """
@@ -16,6 +17,7 @@ import os
 import re
 import sys
 import time
+import unicodedata
 import urllib.error
 import urllib.parse
 import urllib.request
@@ -29,8 +31,9 @@ CACHE = os.path.join(ROOT, "collector", "cache", "translations.json")
 OUT = os.path.join(ROOT, "docs", "data")
 
 HOURS = 24            # 최근 24시간
-NEWEST = 60           # 지역별로 남길 최신 사건 수
-IMPORTANT = 40        # 그 외에 남길 중요 사건(속보·3개 매체 이상) 수
+SHOW = 50             # 화면에 보일 속보 수
+PER_COUNTRY = 5       # 한 나라가 50개를 다 차지하지 않도록 나라별 최대 개수
+GN = "https://news.google.com/rss/search?q={q}+when:1d&{lang}"
 UA = "Mozilla/5.0 (Linux; Android 14) WorldNews/1.0"
 ACCEPT = "application/rss+xml, application/atom+xml, application/xml;q=0.9, text/xml;q=0.9, */*;q=0.8"
 TR_URL = "https://translate.googleapis.com/translate_a/single?client=gtx&dt=t&tl=ko&sl="
@@ -38,8 +41,8 @@ TR_URL = "https://translate.googleapis.com/translate_a/single?client=gtx&dt=t&tl
 # ───────────────────────── 필터 규칙 ─────────────────────────
 BREAKING_RE = re.compile(
     r"^\W*(breaking|just in|live|urgent|alert|developing)\b\s*(news)?\s*[:\-–—|]"
-    r"|\bbreaking news\b|\blive updates?\b|\bdeveloping story\b|\bjust in\b(?! time)"
-    r"|速報|快讯|突发|快訊|突發|عاجل|eilmeldung|^urgent|alerte info|última hora|ultim'ora|מבזק"
+    r"|\bbreaking news\b|\blive updates?\b|\bdeveloping story\b|\bjust in\b(?! (time|case))"
+    r"|速報|快讯|突发|快訊|突發|عاجل|eilmeldung|alerte info|última hora|ultim'ora|מבזק"
     r"|\[\s*(속보|긴급|1보)\s*\]|^\s*(속보|긴급)\s*[:\-–—|]", re.I)
 
 SPORTS_RE = re.compile(
@@ -56,7 +59,16 @@ SPORTS_RE = re.compile(
     r"motogp|tour de france|ballon d'or|cfp|college football|big ten|big 12|sec championship|acc championship|"
     r"facemask|penalty kick|ejection|ejected|knee injury|acl|\d+-game|game-winning|win streak|losing streak|"
     r"playoff bid|bowl bid|transfer portal|recruit\w*|five-star|four-star|heupel|saban|kirby smart|ryan day|"
-    r"chess|schach\w*|échecs|scacchi|ajedrez|grandmaster)\b"
+    r"chess|schach\w*|échecs|scacchi|ajedrez|grandmaster|mlbpa|nflpa|snooker|world aquatics|"
+    r"swimming championships?|"
+    # 스페인어·포르투갈어·이탈리아어·독일어·프랑스어·튀르키예어·인니어 스포츠
+    r"fútbol|futbol|futbolistas?|futebol|jogador(es)?|goleador|delantero|entrenador|director técnico|"
+    r"hinchas?|torcedores?|bombonera|boca juniors|river plate|racing club|"
+    r"copa (libertadores|sudamericana|américa|do brasil|argentina|del rey|italia)|liga mx|brasileirão|"
+    r"flamengo|corinthians|palmeiras|são paulo fc|santos fc|grêmio|"
+    r"calcio|calciatore|allenatore|scudetto|fußball|fussball|bundesligist|trainerwechsel|"
+    r"ligue des champions|maç|teknik direktör|süper lig|sepak ?bola|timnas|"
+    r"tevez|messi|neymar|mbappé|mbappe|haaland)\b"
     r"|日本ハム|ドラフト|阪神|巨人軍|ソフトバンク.{0,3}(ホークス|監督)|侍ジャパン|Ｊリーグ|Jリーグ|五輪|選手権"
     r"|中超|国足|奥运|联赛|比赛|夺冠|球员|主教练|冠军|决赛|球队|进球|体育|\d+比\d+|女足|男足|狂胜|皇马|巴萨|英超|西甲|德甲|意甲"
     r"|選手|試合|優勝|フィギュア|スケート|エキシビション|Ｂリーグ|Bリーグ|ゴルフ|競馬|ラグビー|テニス|卓球|駅伝|"
@@ -83,7 +95,7 @@ crimson tide buckeyes wolverines bulldogs longhorns sooners gators seminoles vol
 boilermakers aggies razorbacks wildcats badgers nittany spartans hawkeyes cornhuskers jayhawks heels devils cougars
 utes buffaloes""".split())
 GAME_RE = re.compile(r"\b(win|wins|won|straight|streak|beat|beats|top|tops|loss|losses|game|season|coach|trade|"
-                     r"trades|signs|comeback|come back|rally|playoff|roster|injury|injured)\b", re.I)
+                     r"trades|signs|comeback|come back|rally|playoff|roster|injury|injured|gm|offense|qb)\b", re.I)
 
 
 # 유럽 축구 클럽 (대소문자 구분: "nuclear arsenal" 같은 일반 단어는 제외)
@@ -108,12 +120,13 @@ CULTURE_RE = re.compile(
     r"kardashians?|actress|movie|films?|film festival|cannes|sundance|sitcom|reality[- ](tv|show|star)|tv series|"
     r"netflix series|broadway|musical|met gala|fashion week|rapper|singer|songwriter|pop star|rock star|"
     r"supermodel|eurovision|tiktok star|influencer|royal baby|horoscope|recipe|gallery|art exhibition|"
-    r"kino|schauspieler\w*|cinéma|acteur|actrice|película|actriz|cantante|chanteu\w+)\b"
+    r"kino|schauspieler\w*|cinéma|acteur|actrice|película|actriz|cantante|chanteu\w+|cast members?|cast of)\b"
     r"|(?<!state )(?<!bad )(?<!threat )(?<!non-state )\bactors?\b"
     r"|연예|배우(?![자다고는며기면])|가수(?!요)|아이돌|걸그룹|보이그룹|드라마|영화(?!진흥)|예능|시청률|박스오피스|관객|개봉|컴백|앨범|뮤직비디오|"
     r"콘서트|팬미팅|열애|결혼 발표|뮤지컬|전시회|공연|K팝|케이팝|방탄소년단|블랙핑크|뉴진스|오디션|화보|레드카펫|"
-    r"시상식|영화제|넷플릭스 시리즈|웹툰|트로트|패션위크|보컬|흥행|팝스타|축제|피규어"
+    r"시상식|영화제|넷플릭스 시리즈|웹툰|트로트|패션위크|보컬|흥행|팝스타|축제|피규어|신곡|새 유닛|엑소(?!좀)"
     r"|芸能|俳優|女優|歌手|アイドル|ドラマ|映画|主演|アルバム|コンサート|紅白|声優|アニメ|お笑い|タレント|熱愛|結婚を発表"
+    r"|オリコン|芸人|退所を報告|事務所を退所"
     r"|娱乐|演员|电影|票房|综艺|演唱会|艺人|偶像|电视剧|影视|导演", re.I)
 
 
@@ -121,25 +134,15 @@ def is_culture(t):
     return bool(CULTURE_RE.search(t))
 
 
-# AI 관련 기업·기술 소식 (AI 기업 속보 탭에 들어갈 기사)
-AI_UPPER_RE = re.compile(r"(?<![A-Za-z])(AI|A\.I\.|AGI|LLMs?|GPUs?|HBM)(?![A-Za-z])")   # 대문자만
-AI_RE = re.compile(
-    r"\b(artificial intelligence|generative|chatbots?|openai|chatgpt|gpt-?\d\w*|sora|anthropic|gemini|"
-    r"deepmind|nvidia|copilot|xai|grok|mistral|deepseek|qwen|perplexity|hugging ?face|llama ?\d|"
-    r"claude (ai|code|opus|sonnet|haiku|\d)|"
-    r"superintelligence|data cent(er|re)s?|blackwell|tsmc|altman|jensen huang|amodei|nadella|pichai|stargate|"
-    r"coreweave|scale ai|cohere|midjourney|humanoids?|robotaxis?|waymo|machine learning|ai chips?)\b"
-    r"|인공지능|생성형|챗GPT|챗지피티|오픈AI|엔비디아|앤트로픽|제미나이|딥시크|하이퍼클로바|데이터센터|휴머노이드"
-    r"|人工知能|生成AI|人工智能|大模型|英伟达", re.I)
-
-
-def is_ai(t):
-    return bool(AI_UPPER_RE.search(t) or AI_RE.search(t))
+# 기사 주소의 분야 경로로 스포츠·연예 판별 (매체 자체 RSS만 해당, 구글 뉴스 주소는 분야가 안 보임)
+SECTION_RE = re.compile(r"^https?://[^/]+/(?:[^?#]*/)?(sports?|entertainment|entertainment-news|celebrity|arts)/", re.I)
 
 
 NOT_ARTICLE_RE = re.compile(
     r"\[\s*(포토|사진|영상|부고|부음|인사|오늘의 운세|날씨|그래픽|카드뉴스|화보)\s*\]|오늘의 운세|^\s*\[?부고\]?|"
-    r"^\s*\d*\s*[A-Za-z가-힣]{1,6}\s*뉴스\s*$|^my fan picks|^(the )?week in (photos|pictures)$|^photos? of the (day|week)$|"
+    r"^\s*\d*\s*[A-Za-z가-힣]{1,6}\s*뉴스\s*$|^\s*\[예고\]|MK시그널|골든크로스 돌파종목|"
+    r"プレスリリース|PR TIMES|[@＠]Press|職員の募集|採用情報|"
+    r"^my fan picks|^(the )?week in (photos|pictures)$|^photos? of the (day|week)$|"
     r"^(in )?photos:?$|^(today'?s|daily) (briefing|digest)$|"
     r"招标|采购|中标|公开招聘|竞价|成交公告|入札|puzzles?\b|crossword|sudoku|wordle|\bquiz\b"
     r"|breaking news\s*[&|]|latest news today|\|\s*(latest|top) (news|stories)$|news: breaking news|^-\s|breaking news and latest headlines|latest headlines, u\.?s\.? news"
@@ -171,7 +174,13 @@ mbn|조선일보|중앙일보|동아일보|한겨레|경향신문|한국일보|�
 머니투데이|국민일보|세계일보|서울신문|문화일보|노컷뉴스|오마이뉴스|프레시안|이데일리|아시아경제|헤럴드경제|파이낸셜뉴스|
 조선비즈|전자신문|zdnet korea|지디넷코리아|디지털데일리|the korea herald|korea herald|korea joongang daily|
 the korea times|korea times|wired|ars technica|venturebeat|the information|engadget|zdnet|mit technology review|
-siliconangle|tom's hardware|cnet|9to5mac|9to5google|the register|digitimes|datacenterdynamics""".replace("\n", "").split("|"))
+siliconangle|tom's hardware|cnet|9to5mac|9to5google|the register|digitimes|datacenterdynamics|
+cbc|cbc news|cbc.ca|ctv news|ctvnews|global news|the globe and mail|globe and mail|national post|toronto star|
+the canadian press|canadian press|sbs news|9news|7news|the sydney morning herald|sydney morning herald|
+the australian|abc (australian broadcasting corporation)|the age|afr|australian financial review|
+politico.eu|euractiv|euobserver|reuters.com|the hindu|hindustan times|ndtv|india today|the indian express|
+le parisien|libération|les echos|franceinfo|bfmtv|tagesschau|zdfheute|süddeutsche zeitung|handelsblatt|
+ansa.it|la repubblica|rainews|nhk news|tass.ru|interfax|ria novosti|kommersant|ведомости|рбк""".replace("\n", "").split("|"))
 
 ALIAS = {"nyt": "New York Times", "associated press": "AP News", "ap": "AP News",
          "wsj": "Wall Street Journal", "ms now (구 msnbc)": "MS NOW", "msnbc": "MS NOW", "pbs newshour": "PBS",
@@ -231,6 +240,25 @@ def parse_date(s):
     return d.timestamp()
 
 
+def norm(s):
+    """매체 이름 비교용: 악센트·기호·도메인 꼬리 제거 ("Clarin.com" ↔ "Clarín")"""
+    s = unicodedata.normalize("NFKD", s.lower())
+    s = "".join(ch for ch in s if not unicodedata.combining(ch))
+    s = re.sub(r"\.(com|co|net|org|gov|gob|go|ac|or)?(\.[a-z]{2})?$|^the ", "", s.strip())
+    return re.sub(r"[^\w]+", "", s)
+
+
+MAJOR_NORM = {norm(m) for m in MAJOR}
+TRUSTED = {}   # 나라 → 그 나라에 등록된 매체 이름·도메인 (main 에서 채움)
+
+
+def trusted(source, feed):
+    n = norm(source)
+    if source.lower() in MAJOR or n in MAJOR_NORM:
+        return True
+    return len(n) >= 3 and any(len(k) >= 3 and (k in n or n in k) for k in TRUSTED.get(feed["c"], ()))
+
+
 def parse_feed(data, feed):
     root = ET.fromstring(data)
     is_g = "news.google.com" in feed["url"]
@@ -256,7 +284,8 @@ def parse_feed(data, feed):
                 title = title[:k].strip()
             if pub:
                 source = pub
-            if feed.get("major_only") and source.lower() not in MAJOR:
+            # 키워드 검색(site: 없음)은 아무 사이트나 섞이므로 주요 매체·그 나라 등록 매체만
+            if (feed.get("major_only") or "site:" not in feed.get("gn", "site:")) and not trusted(source, feed):
                 continue
         else:
             # "NBC News 정치" → "NBC News", "Die Zeit (독일)" → "Die Zeit"
@@ -265,13 +294,19 @@ def parse_feed(data, feed):
         if not title:
             title = re.sub(r"https?://\S+", "", desc).strip()[:160]
         title = re.sub(r"\s*https?://\S+", "", title).strip()
-        if len(title) < 8 or not ts or NOT_ARTICLE_RE.search(title) or is_sports(title) or is_culture(title):
+        # 财联社 등: "05:49:26 【…】" 처럼 시각과 괄호로 감싼 제목 정리
+        title = re.sub(r"^\d{1,2}:\d{2}(:\d{2})?\s*", "", title)
+        m = re.fullmatch(r"[\[【](.+)[\]】]", title)
+        if m and not re.search(r"[\[\]【】]", m.group(1)):
+            title = m.group(1).strip()
+        if (len(title) < 8 or not ts or NOT_ARTICLE_RE.search(title) or is_sports(title) or is_culture(title)
+                or SECTION_RE.search(link)):
             continue
         # "United Kingdom", "تكنولوجيا" 같은 분류 이름(두 단어 이하)은 기사가 아님 (한·중·일 제목은 띄어쓰기가 적어 제외)
         if not CJK.search(title) and len(title.split()) < 3:
             continue
         out.append({"title": title, "link": link, "time": ts, "source": source, "cat": feed["cat"],
-                    "breaking": bool(BREAKING_RE.search(title))})
+                    "c": feed["c"], "breaking": bool(BREAKING_RE.search(title))})
     return out
 
 
@@ -341,7 +376,14 @@ def similar(a, b):
     over = shared / min(len(ta), len(tb))
     if jacc >= 0.45 or (over >= 0.75 and shared >= 4) or (jacc >= 0.35 and shared >= 8):
         return True
-    return len(ea & eb) >= 2 and jacc >= 0.2
+    if len(ea & eb) >= 2 and jacc >= 0.2:
+        return True
+    # 한·중·일 제목: 두 글자 단위라 조사·어미까지 쪼개져 겹치는 비율이 낮게 나오므로 기준을 낮춤
+    # (예: "세종 흉기 피습 중학교 직원 숨져" ↔ "세종 중학교 '흉기 피습' 40대 여성 교직원 끝내 사망")
+    if shared >= 5 and over >= 0.45:
+        return (sum(1 for t in ta if CJK.search(t)) >= len(ta) * 0.6 and
+                sum(1 for t in tb if CJK.search(t)) >= len(tb) * 0.6)
+    return False
 
 
 def cluster(items):
@@ -382,7 +424,8 @@ def cluster(items):
                 keys.add(k)
                 sources.append(m)
         out.append({"first": c["first"], "sources": sources, "breaking": any(m["breaking"] for m in members),
-                    "cats": sorted({m["cat"] for m in members}), "count": len({s["source"] for s in sources})})
+                    "cats": sorted({m["cat"] for m in members}), "count": len({s["source"] for s in sources}),
+                    "countries": list(dict.fromkeys(m.get("c") for m in members))})
     return out
 
 
@@ -393,6 +436,9 @@ def is_ko(t):
 
 
 LANG_WORDS = {   # 점수가 같으면 앞쪽 언어로 (영어는 맨 뒤: "in" 처럼 겹치는 단어 때문에 네덜란드어가 영어로 잡히지 않게)
+    "tr": "ve bir için ile bu olarak sonra yeni olan açıkladı karar".split(),
+    "id": "yang dan ke dari untuk dengan ini itu akan pada tidak dalam jadi soal".split(),
+    "pt": "os da do das dos em na um uma com não ao pelo pela após diz".split(),
     "de": "der die das und nicht mit für auf ist ein eine zu im den von bei nach wird über".split(),
     "fr": "le la les des et une un du pour dans est sur au aux avec pas qui par".split(),
     "es": "el la los las del y en un una para con que por se al más tras".split(),
@@ -415,7 +461,11 @@ def guess_lang(t):
         return "iw"
     if re.search(r"[Ѐ-ӿ]", t):
         return "ru"
-    words = re.findall(r"[a-zà-ÿäöüß']+", t.lower())
+    words = re.findall(r"[a-zà-ÿäöüßğış']+", t.lower())
+    if re.search(r"[ğışİ]", t):
+        return "tr"
+    if re.search(r"[ãõ]", t.lower()):
+        return "pt"
     if re.search(r"[äöüß]", t.lower()):
         return "de"
     score = {k: sum(w in v for w in words) for k, v in LANG_WORDS.items()}
@@ -580,112 +630,118 @@ class Translator:
             json.dump(slim, f, ensure_ascii=False)
 
 
-# ───────────────────────── 전 지역 속보 ─────────────────────────
-BREAKING_MAX = 60
+# ───────────────────────── 속보 50개 고르기 ─────────────────────────
+OFFICIAL = {"국회", "국방"}
 
 
-def merge_breaking(stories_by_region):
-    """지역별 속보(속보 표시 또는 3개 매체 이상)를 모아 같은 사건은 지역을 합쳐 하나로."""
-    picked = [(r, s) for r, st in stories_by_region.items() if r != "ai"     # AI 탭은 주제별 모음이라 제외
-              for s in st if s["breaking"] or s["count"] >= 3]
-    picked.sort(key=lambda rs: rs[1]["first"], reverse=True)
-    groups = []
-    for r, s in picked:
-        toks = [tokens(m["title"]) for m in s["sources"]]
-        target = None
-        for g in groups:
-            if abs(g["first"] - s["first"]) <= 36 * 3600 and any(similar(a, b) for a in toks for b in g["toks"]):
-                target = g
-                break
-        if target is None:
-            groups.append({"regions": [r], "sources": list(s["sources"]), "first": s["first"], "toks": toks,
-                           "breaking": s["breaking"], "cats": list(s["cats"])})
+OFFICIAL_MAX = 10     # 국회·국방 발표만으로 들어오는 소식 최대 개수 (나라마다 1개)
+# 정부·의회 사이트의 기사 아닌 페이지 (인터뷰 녹취·연설문·일정·통계·모병 홍보 등)
+OFFICIAL_JUNK_RE = re.compile(
+    r"\b(interview|transcript|speech|remarks|symposium|doorstop|statistics|schedule|appearing in the|"
+    r"what's on|this week in|order paper|hansard|written questions?|estat[íi]sticas?|acessibilidade|agenda)\b"
+    r"|招聘|征兵|招生|军校|学院|士官|强军|采访|发言人答记者问$", re.I)
+
+
+def official_only(s):
+    """속보 표시·3개 매체 보도 없이 국회·국방 피드로만 들어온 소식"""
+    return not s["breaking"] and s["count"] < 3 and bool(OFFICIAL & set(s["cats"]))
+
+
+def tier(s, now):
+    """0: 속보 표시·3개 이상 매체 보도·최근 12시간 국회/국방 발표 · 1: 2개 매체 · 2: 그 밖의 최신 기사"""
+    if s["breaking"] or s["count"] >= 3:
+        return 0
+    if official_only(s) and now - s["first"] <= 12 * 3600:
+        return 0
+    if s["count"] >= 2:
+        return 1
+    return 2
+
+
+def pick(stories):
+    """중요한 순서(tier) → 최신순으로 고르되, 한 나라는 최대 PER_COUNTRY개. 고른 뒤 최신순 정렬."""
+    now = time.time()
+    chosen, per, official = [], {}, set()
+    for s in sorted(stories, key=lambda s: (tier(s, now), -s["first"])):
+        c = s["countries"][0]
+        if per.get(c, 0) >= PER_COUNTRY:
             continue
-        if r not in target["regions"]:
-            target["regions"].append(r)
-        seen = {(m["source"], m["title"]) for m in target["sources"]}
-        target["sources"] += [m for m in s["sources"] if (m["source"], m["title"]) not in seen]
-        target["first"] = min(target["first"], s["first"])
-        target["toks"] += toks
-        target["breaking"] = target["breaking"] or s["breaking"]
-        target["cats"] = sorted(set(target["cats"]) | set(s["cats"]))
-    for g in groups:
-        g["sources"].sort(key=lambda m: m["time"])
-        g["count"] = len({m["source"] for m in g["sources"]})
-        del g["toks"]
-    groups.sort(key=lambda g: g["first"], reverse=True)
-    return groups[:BREAKING_MAX]
+        if official_only(s):
+            if (len(official) >= OFFICIAL_MAX or c in official
+                    or OFFICIAL_JUNK_RE.search(s["sources"][0]["title"])):
+                continue
+            official.add(c)
+        per[c] = per.get(c, 0) + 1
+        chosen.append(s)
+        if len(chosen) >= SHOW:
+            break
+    return sorted(chosen, key=lambda s: s["first"], reverse=True)
 
 
 # ───────────────────────── 실행 ─────────────────────────
+def feed_url(f, countries):
+    if f.get("url"):
+        return f["url"]
+    return GN.format(q=urllib.parse.quote_plus(f["gn"]), lang=countries[f["c"]]["gn"])
+
+
 def main():
     t0 = time.time()
-    feeds = json.load(open(FEEDS, encoding="utf-8"))
-    jobs = [(r, f) for r, fs in feeds.items() for f in fs]
+    conf = json.load(open(FEEDS, encoding="utf-8"))
+    countries, feeds = conf["countries"], conf["feeds"]
+    skip = {"www", "news", "com", "co", "net", "org", "gov", "gob", "go", "or", "ac", "uol", "leg"}
+    for f in feeds:
+        f["url"] = feed_url(f, countries)
+        keys = TRUSTED.setdefault(f["c"], set())
+        keys.add(norm(re.sub(r"\s*\(.*?\)|\s+[가-힣·]+$", "", f["name"])))
+        for dom in re.findall(r"site:([\w.-]+)", f.get("gn", "")):
+            labels = [x for x in dom.split(".") if x not in skip and len(x) > 2]
+            if labels:
+                keys.add(norm(max(labels, key=len)))
     with cf.ThreadPoolExecutor(24) as ex:
-        results = list(ex.map(lambda rf: fetch_feed(rf[1]), jobs))
+        results = list(ex.map(fetch_feed, feeds))
     now = time.time()
-    by_region = {r: {"items": [], "ok": 0, "total": len(fs)} for r, fs in feeds.items()}
-    for (r, _), res in zip(jobs, results):
-        if res is not None:
-            by_region[r]["ok"] += 1
-            by_region[r]["items"] += [i for i in res if now - HOURS * 3600 <= i["time"] <= now + 600]
-    # AI 기업 속보: AI 전용 피드 중 AI 관련 제목(기업 공식 발표는 전부) + 다른 지역 기사 중 AI 관련 제목
-    if "ai" in by_region:
-        ai = by_region["ai"]
-        ai["items"] = [i for i in ai["items"] if i["cat"] == "기업 발표" or is_ai(i["title"])]
-        ai["items"] += [dict(i) for r, d in by_region.items() if r != "ai" for i in d["items"] if is_ai(i["title"])]
+    items, ok, failed = [], 0, []
+    per_country = {c: [0, 0] for c in countries}      # [성공 피드, 전체 피드]
+    for f, res in zip(feeds, results):
+        per_country[f["c"]][1] += 1
+        if res is None:
+            failed.append(f"{f['c']}:{f['name']}")
+            continue
+        ok += 1
+        per_country[f["c"]][0] += 1
+        items += [i for i in res if now - HOURS * 3600 <= i["time"] <= now + 600]
 
+    stories = pick(cluster(items))
+    # 번역은 화면에 보일 50개 헤드라인만
+    used = [s["sources"][0]["title"] for s in stories]
     tr = Translator()
-    stories_by_region, used = {}, []
-    for r, d in by_region.items():
-        # 화면은 최대 30개만 보여주므로: 최신 60개 + 그보다 오래됐어도 중요한 사건(속보·3개 매체 이상) 40개까지
-        # (분야·속보 필터를 걸어도 30개를 채울 수 있을 만큼만 남겨 데이터를 가볍게)
-        all_st = cluster(d["items"])
-        extra = [s for s in all_st[NEWEST:] if s["breaking"] or s["count"] >= 3][:IMPORTANT]
-        stories = sorted(all_st[:NEWEST] + extra, key=lambda s: s["first"], reverse=True)
-        stories_by_region[r] = stories
-        # 번역은 사건마다 대표 헤드라인 하나만 (묶인 다른 매체 제목·기사 본문은 원문 그대로,
-        # 기사 사이트에서 브라우저 번역 기능으로 보면 됨)
-        used += [s["sources"][0]["title"] for s in stories]
-
-    # 전 지역 속보: 각 지역의 속보·3개 매체 이상 사건을 모아, 여러 지역에 같은 사건이 있으면 하나로
-    breaking = merge_breaking(stories_by_region)
-    used += [g["sources"][0]["title"] for g in breaking]
     tr.translate(used)
 
+    def story_json(s):
+        lead = s["sources"][0]
+        return {"time": int(s["first"]), "b": s["breaking"], "n": s["count"], "cats": s["cats"],
+                "c": s["countries"], "k": tr.ko(lead["title"]), "t": lead["title"], "s": lead["source"],
+                "l": lead["link"]}
+
     os.makedirs(OUT, exist_ok=True)
-    updated = datetime.now(timezone.utc).isoformat(timespec="seconds")
-
-    def story_json(s, regions=None):
-        o = {"time": int(s["first"]), "b": s["breaking"], "n": s["count"], "cats": s["cats"],
-             "k": tr.ko(s["sources"][0]["title"]),   # 대표 헤드라인 한국어
-             "src": [{"s": m["source"], "t": m["title"], "l": m["link"], "time": int(m["time"])}
-                     for m in s["sources"]]}
-        if regions:
-            o["rg"] = regions
-        return o
-
-    for r, stories in stories_by_region.items():
-        d = by_region[r]
-        out = {"updated": updated, "ok": d["ok"], "total": d["total"], "articles": len(d["items"]),
-               "translation_paused": tr.blocked, "stories": [story_json(s) for s in stories]}
-        with open(os.path.join(OUT, f"{r}.json"), "w", encoding="utf-8") as f:
-            json.dump(out, f, ensure_ascii=False, separators=(",", ":"))
-    ok = sum(d["ok"] for d in by_region.values())
-    total = sum(d["total"] for d in by_region.values())
-    out = {"updated": updated, "ok": ok, "total": total, "translation_paused": tr.blocked,
-           "stories": [story_json(g, g["regions"]) for g in breaking]}
-    with open(os.path.join(OUT, "breaking.json"), "w", encoding="utf-8") as f:
+    out = {"updated": datetime.now(timezone.utc).isoformat(timespec="seconds"), "ok": ok, "total": len(feeds),
+           "translation_paused": tr.blocked,
+           "countries": {c: {"name": v["name"], "flag": v["flag"]} for c, v in countries.items()},
+           "stories": [story_json(s) for s in stories]}
+    with open(os.path.join(OUT, "g20.json"), "w", encoding="utf-8") as f:
         json.dump(out, f, ensure_ascii=False, separators=(",", ":"))
-    print(f"전 지역 속보 {len(breaking)}건")
     tr.save(used)
-    summary = {r: f"{d['ok']}/{d['total']} 매체, 기사 {len(d['items'])}, 사건 {len(stories_by_region[r])}"
-               for r, d in by_region.items()}
-    print(json.dumps(summary, ensure_ascii=False, indent=1))
-    shown = used
-    missing = sum(1 for t in shown if not is_ko(t) and not good_ko(t, tr.ko(t)))
-    print(f"새 번역 {tr.new}건 · 미번역 {missing}/{len(shown)}{' (번역 제한으로 일부 보류)' if tr.blocked else ''}"
+
+    tiers = [tier(s, now) for s in stories]
+    print(f"피드 {ok}/{len(feeds)} · 기사 {len(items)} · 속보 {len(stories)}개 "
+          f"(속보·3매체+·국회국방 {tiers.count(0)} [국회국방 {sum(map(official_only, stories))}], "
+          f"2매체 {tiers.count(1)}, 기타 {tiers.count(2)})")
+    print("나라별 피드:", " ".join(f"{c} {a}/{b}" for c, (a, b) in per_country.items()))
+    if failed:
+        print("실패 피드:", ", ".join(failed))
+    missing = sum(1 for t in used if not is_ko(t) and not good_ko(t, tr.ko(t)))
+    print(f"새 번역 {tr.new}건 · 미번역 {missing}/{len(used)}{' (번역 제한으로 일부 보류)' if tr.blocked else ''}"
           f" · {time.time() - t0:.0f}초")
     if tr.errors:
         print("번역 실패 원인:", json.dumps(tr.errors, ensure_ascii=False))
