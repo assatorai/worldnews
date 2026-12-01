@@ -1,12 +1,10 @@
-/* 세계 속보 웹앱: GitHub에서 15분마다 만들어 두는 data/<지역>.json 을 읽어 보여준다.
- * (수집·같은 사건 묶기·한국어 번역은 서버 쪽 collector/collect.py 가 처리) */
+/* G20 속보 웹앱: GitHub에서 30분마다 만들어 두는 data/g20.json 을 읽어 보여준다.
+ * (수집·같은 사건 묶기·속보 50개 고르기·헤드라인 번역은 서버 쪽 collector/collect.py 가 처리) */
 'use strict';
 
-const REGIONS = {kr: '한국', us: '미국', jp: '일본', eu: '유럽', cn: '중국', me: '중동', ai: 'AI 기업'};
-const S = {region: 'kr', cats: new Set(), breaking: false};
-const cache = {};          // region -> {data, at}
-const openKeys = new Set(); // 펼쳐 둔 '같은 소식' 목록 (새로고침해도 유지)
-try { const r = localStorage.getItem('region'); if (r && REGIONS[r]) S.region = r; } catch (e) { /* 무시 */ }
+const DATA_URL = 'data/g20.json';
+let current = null;        // 마지막으로 받은 데이터
+let fetchedAt = 0;
 
 const $ = s => document.querySelector(s);
 const esc = s => String(s).replace(/[&<>"']/g, c => ({'&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'}[c]));
@@ -18,165 +16,45 @@ function ago(t) {
   const h = Math.floor(m / 60); return h < 24 ? h + '시간 전' : Math.floor(h / 24) + '일 전';
 }
 
-const FLAGS = {kr: '🇰🇷', us: '🇺🇸', jp: '🇯🇵', eu: '🇪🇺', cn: '🇨🇳', me: '🌙', ai: '🤖'};
-// AI 기업 탭에서만 '기업 발표' 분야 버튼을 보여줌
-function markAiView() {
-  const on = !S.breaking && S.region === 'ai';
-  document.body.classList.toggle('ai-view', on);
-  if (!on && S.cats.delete('기업 발표')) document.querySelector('[data-c="기업 발표"]').classList.remove('on');
-}
-// 지금 보는 화면의 데이터 이름: 속보만이면 전 지역 속보(breaking), 아니면 지역
-const viewKey = () => S.breaking ? 'breaking' : S.region;
-
 let loadToken = 0;
 async function load(force) {
-  const key = viewKey(), token = ++loadToken, c = cache[key];
-  if (c) render(c.data);
-  else $('#list').innerHTML = `<div class="empty"><span class="spin">↻</span><br>${S.breaking ? '전 지역 속보' : REGIONS[key] + ' 소식'} 불러오는 중…</div>`;
-  if (c && !force && Date.now() - c.at < 60e3) return;
+  const token = ++loadToken;
+  if (current) render(current);
+  if (current && !force && Date.now() - fetchedAt < 60e3) return;
   $('#refresh').classList.add('busy');
   try {
-    const r = await fetch(`data/${key}.json?t=${Math.floor(Date.now() / 60e3)}`, {cache: 'no-cache'});
+    const r = await fetch(`${DATA_URL}?t=${Math.floor(Date.now() / 60e3)}`, {cache: 'no-cache'});
     if (!r.ok) throw new Error('HTTP ' + r.status);
     const data = await r.json();
-    cache[key] = {data, at: Date.now()};
+    current = data; fetchedAt = Date.now();
     if (token === loadToken) render(data);
   } catch (e) {
-    if (token === loadToken && !c) $('#list').innerHTML = `<div class="empty">불러오기 실패 (${esc(e.message)})<br>인터넷 연결을 확인하고 ↻ 를 눌러 주세요.</div>`;
+    if (token === loadToken && !current) $('#list').innerHTML = `<div class="empty">불러오기 실패 (${esc(e.message)})<br>인터넷 연결을 확인하고 ↻ 를 눌러 주세요.</div>`;
   } finally { if (token === loadToken) $('#refresh').classList.remove('busy'); }
 }
 
 function render(d) {
-  let st = d.stories;
-  if (S.cats.size) st = st.filter(s => s.cats.some(c => S.cats.has(c)));
+  const st = d.stories || [], C = d.countries || {};
   const upd = Date.parse(d.updated) / 1000;
-  st = st.slice(0, MAX_SHOW);   // 최신순 최대 30개만
-  const where = S.breaking ? '🔴 전 지역 속보' : REGIONS[S.region];
-  $('#meta').textContent = `${where} · 매체 ${d.ok}/${d.total} · 최신 ${st.length}개 사건 · ${ago(upd)} 업데이트` +
+  const nations = new Set(st.map(s => s.c[0])).size;
+  $('#meta').textContent = `G20 속보 ${st.length}개 · ${nations}개국 · 매체 ${d.ok}/${d.total} · ${ago(upd)} 업데이트 (30분마다)` +
     (d.translation_paused ? ' · 일부 번역 대기 중' : '');
-  document.body.classList.toggle('all-regions', S.breaking);
-  markAiView();
-  if (!st.length) { $('#list').innerHTML = '<div class="empty">해당 조건의 기사가 없습니다.</div>'; return; }
-  let footer;
-  if (S.breaking) footer = '한국·미국·일본·유럽·중국·중동의 속보(속보 표시 또는 3개 이상 매체 보도)를 모아 최신순으로<br>지역별로 보려면 🔴 속보만을 끄거나 지역 버튼을 누르세요';
-  else {
-    const i = REG_ORDER.indexOf(S.region), prev = REG_ORDER[i - 1], next = REG_ORDER[i + 1];
-    footer = `${prev ? '← ' + REGIONS[prev] : ''}${prev && next ? ' · ' : ''}${next ? REGIONS[next] + ' →' : ''}<br>좌우로 밀어서 다른 지역 보기`;
-  }
-  $('#list').innerHTML = cardsHtml(st) + `<div class="more">${footer}</div>`;
-}
-
-const MAX_SHOW = 30;
-const REG_ORDER = Object.keys(REGIONS);
-
-function cardsHtml(list) {
-  return list.map(s => {
-    const lead = s.src[0], names = [...new Set(s.src.map(x => x.s))], key = lead.l || lead.t;
+  if (!st.length) { $('#list').innerHTML = '<div class="empty">속보가 없습니다.</div>'; return; }
+  $('#list').innerHTML = st.map(s => {
+    const where = s.c.map(c => C[c] ? `${C[c].flag} ${esc(C[c].name)}` : esc(c)).join(' · ');
     return `<article class="story">
-      <div class="when">${s.rg ? `<span class="rg">${s.rg.map(r => FLAGS[r] + ' ' + REGIONS[r]).join(' · ')}</span>` : ''}${s.b ? '<span class="badge">속보</span>' : ''}
+      <div class="when"><span class="rg">${where}</span>${s.b ? '<span class="badge">속보</span>' : ''}
         <time>${fmt(s.time)} · ${ago(s.time)}</time>
-        ${s.cats.map(x => `<span class="cat">${esc(x)}</span>`).join('')}
-        <span class="src-name">${esc(names[0])}</span></div>
-      <a class="title" href="${esc(safeUrl(lead.l))}" target="_blank" rel="noopener">${esc(s.k || lead.k || lead.t)}</a>
-      <div class="orig">${esc(lead.t)}</div>
-      ${s.src.length > 1 ? `<details data-k="${esc(key)}"${openKeys.has(key) ? ' open' : ''}><summary>▸ 같은 소식 ${s.n}개 매체 (${esc(names.slice(1, 4).join(', '))}${names.length > 4 ? ' 외' : ''})</summary>
-        <div class="hint">매체별 제목은 원문 그대로 · 기사에서 브라우저 번역(⋮ → 번역)을 쓰세요</div>
-        ${s.src.map(x => `<div class="src"><b>${esc(x.s)}</b><a href="${esc(safeUrl(x.l))}" target="_blank" rel="noopener">${esc(x.t)}</a><time>${fmt(x.time)}</time></div>`).join('')}
-      </details>` : ''}
+        ${s.cats.map(x => `<span class="cat">${esc(x)}</span>`).join('')}</div>
+      <a class="title" href="${esc(safeUrl(s.l))}" target="_blank" rel="noopener">${esc(s.k || s.t)}</a>
+      <div class="orig">${esc(s.t)}</div>
+      <div class="src">${esc(s.s)}${s.n > 1 ? ` 외 ${s.n - 1}개 매체 보도` : ''}</div>
     </article>`;
-  }).join('');
+  }).join('') + `<div class="more">속보 표시·여러 매체 보도·국회/국방 발표를 골라 최신순 50개 (나라별 최대 5개)<br>
+    기사를 한국어로 보려면 크롬 기사 화면에서 ⋮ → 번역 → '항상 번역'을 한 번 켜 두세요</div>`;
 }
 
-document.addEventListener('toggle', e => {
-  const k = e.target.dataset && e.target.dataset.k; if (!k) return;
-  e.target.open ? openKeys.add(k) : openKeys.delete(k);
-}, true);
-// 지역 바꾸기 (dir: 1=다음 지역으로 왼쪽 밀기, -1=이전 지역, 0=버튼으로 선택)
-function switchRegion(r, dir) {
-  if (!REGIONS[r] || r === S.region) return;
-  S.region = r;
-  markAiView();
-  try { localStorage.setItem('region', S.region); } catch (x) { /* 무시 */ }
-  document.querySelectorAll('#regions .chip').forEach(x => {
-    x.classList.toggle('on', x.dataset.r === r);
-    if (x.dataset.r === r) x.scrollIntoView({inline: 'center', block: 'nearest', behavior: 'smooth'});
-  });
-  window.scrollTo(0, 0);
-  const list = $('#list');
-  if (!dir) { resetSwipe(); load(false); return; }
-  // 밀어낸 방향으로 사라졌다가 반대쪽에서 들어오는 효과
-  list.style.transition = 'transform .15s ease-in, opacity .15s';
-  list.style.transform = `translateX(${-dir * 35}%)`;
-  list.style.opacity = '0';
-  setTimeout(() => {
-    load(false);
-    list.style.transition = 'none';
-    list.style.transform = `translateX(${dir * 35}%)`;
-    void list.offsetWidth;   // 위치를 먼저 확정한 뒤 제자리로 미끄러져 들어오게
-    list.style.transition = 'transform .2s ease-out, opacity .2s';
-    resetSwipe();
-  }, 150);
-}
-function resetSwipe() { const l = $('#list'); l.style.transform = ''; l.style.opacity = ''; }
-
-$('#regions').onclick = e => {
-  const b = e.target.closest('[data-r]'); if (!b) return;
-  if (S.breaking) {             // 전 지역 속보를 보다가 지역을 누르면 → 그 지역 화면으로
-    setBreaking(false);
-    if (b.dataset.r === S.region) { load(false); return; }
-  }
-  switchRegion(b.dataset.r, 0);
-};
-
-function setBreaking(on) {
-  S.breaking = on;
-  $('#breaking').classList.toggle('on', on);
-  document.body.classList.toggle('all-regions', on);
-  markAiView();
-  window.scrollTo(0, 0);
-}
-
-// ───────── 좌우로 밀어서 지역 이동 (목록 부분) ─────────
-(() => {
-  const list = $('#list');
-  let sx = 0, sy = 0, dx = 0, axis = null, active = false;
-  list.addEventListener('touchstart', e => {
-    if (e.touches.length !== 1 || S.breaking) { active = false; return; }   // 전 지역 속보에서는 밀기 없음
-    active = true; axis = null; dx = 0;
-    sx = e.touches[0].clientX; sy = e.touches[0].clientY;
-    list.style.transition = 'none';
-  }, {passive: true});
-  list.addEventListener('touchmove', e => {
-    if (!active) return;
-    const mx = e.touches[0].clientX - sx, my = e.touches[0].clientY - sy;
-    if (!axis && (Math.abs(mx) > 12 || Math.abs(my) > 12)) axis = Math.abs(mx) > Math.abs(my) * 1.4 ? 'x' : 'y';
-    if (axis !== 'x') return;
-    const i = REG_ORDER.indexOf(S.region);
-    const edge = (mx > 0 && i === 0) || (mx < 0 && i === REG_ORDER.length - 1);
-    dx = mx;
-    list.style.transform = `translateX(${edge ? mx * 0.15 : mx * 0.6}px)`;   // 끝 지역에서는 살짝만 움직임
-    list.style.opacity = String(1 - Math.min(Math.abs(mx) / 700, 0.35));
-  }, {passive: true});
-  const end = () => {
-    if (!active) return;
-    active = false;
-    list.style.transition = 'transform .2s ease-out, opacity .2s';
-    if (axis === 'x' && Math.abs(dx) > 70) {
-      const i = REG_ORDER.indexOf(S.region), ni = dx < 0 ? i + 1 : i - 1;
-      if (ni >= 0 && ni < REG_ORDER.length) { switchRegion(REG_ORDER[ni], dx < 0 ? 1 : -1); return; }
-    }
-    resetSwipe();
-  };
-  list.addEventListener('touchend', end);
-  list.addEventListener('touchcancel', end);
-})();
-$('#filters').onclick = e => {
-  const b = e.target.closest('button'); if (!b) return;
-  if (b.id === 'orig') { document.body.classList.toggle('show-orig'); b.classList.toggle('on'); return; }
-  if (b.id === 'breaking') { setBreaking(!S.breaking); load(false); return; }   // 전 지역 속보 ↔ 지역별
-  const c = b.dataset.c; S.cats.has(c) ? S.cats.delete(c) : S.cats.add(c); b.classList.toggle('on', S.cats.has(c));
-  if (cache[viewKey()]) render(cache[viewKey()].data);
-};
+$('#orig').onclick = () => { document.body.classList.toggle('show-orig'); $('#orig').classList.toggle('on'); };
 $('#refresh').onclick = () => load(true);
 
 // ───────── ⚡ 지금 수집: GitHub에 즉시 실행(workflow_dispatch) 요청 ─────────
@@ -194,12 +72,11 @@ function note(msg) { $('#meta').textContent = msg; }
 async function collectNow() {
   if (collecting) { note('⚡ 이미 수집 중입니다… 끝나면 자동으로 바뀝니다'); return; }
   const token = getToken();
-  if (!token) { $('#tokenInput').value = ''; $('#setup').showModal(); return; }
+  if (!token) { openSetup(); return; }
   collecting = true;
   const btn = $('#collect');
   btn.classList.add('running'); btn.textContent = '⚡ 수집 중…';
-  const key = viewKey();
-  const before = cache[key] ? cache[key].data.updated : '';
+  const before = current ? current.updated : '';
   try {
     const r = await fetch(`https://api.github.com/repos/${OWNER}/${REPO}/actions/workflows/update.yml/dispatches`, {
       method: 'POST',
@@ -219,11 +96,10 @@ async function collectNow() {
       note(`⚡ GitHub에서 새로 수집·번역 중… ${sec}초 (보통 1~3분)`);
       await new Promise(res => setTimeout(res, 15000));
       try {
-        const d = await fetch(`data/${key}.json?t=${Date.now()}`, {cache: 'no-store'}).then(x => x.json());
+        const d = await fetch(`${DATA_URL}?t=${Date.now()}`, {cache: 'no-store'}).then(x => x.json());
         if (d.updated && d.updated !== before) {
-          for (const k in cache) delete cache[k];          // 모든 지역 새로 받기
-          cache[key] = {data: d, at: Date.now()};
-          if (viewKey() === key) render(d); else load(true);
+          current = d; fetchedAt = Date.now();
+          render(d);
           note($('#meta').textContent + ' · ⚡ 방금 새로 수집됨');
           return;
         }
@@ -232,17 +108,26 @@ async function collectNow() {
     note('⚡ 수집이 평소보다 오래 걸립니다. 잠시 후 ↻ 를 눌러 주세요.');
   } catch (e) {
     note('⚡ 지금 수집 실패: ' + e.message);
-    if (!getToken()) setTimeout(() => { $('#tokenInput').value = ''; $('#setup').showModal(); }, 600);
+    if (!getToken()) setTimeout(openSetup, 600);
   } finally {
     collecting = false;
     btn.classList.remove('running'); btn.textContent = '⚡ 지금 수집';
   }
 }
+// 키 설정 화면 열기. returnValue를 비워 두어야 뒤로 가기·Esc로 닫을 때
+// 지난번 버튼 값('save' 등)이 남아 있다가 다시 실행되지 않는다.
+function openSetup() {
+  if ($('#setup').open) return;
+  $('#tokenInput').value = '';
+  $('#setup').returnValue = '';
+  $('#setup').showModal();
+}
 $('#collect').onclick = collectNow;
 // 버튼을 길게 누르면 키 설정 화면 (키 바꾸기·지우기)
 let pressTimer = 0;
-$('#collect').addEventListener('pointerdown', () => { pressTimer = setTimeout(() => { pressTimer = -1; $('#setup').showModal(); }, 700); });
-$('#collect').addEventListener('pointerup', () => clearTimeout(pressTimer));
+$('#collect').addEventListener('pointerdown', () => { pressTimer = setTimeout(() => { pressTimer = -1; openSetup(); }, 700); });
+['pointerup', 'pointercancel', 'pointerleave'].forEach(ev =>
+  $('#collect').addEventListener(ev, () => { if (pressTimer !== -1) clearTimeout(pressTimer); }));
 $('#collect').addEventListener('click', e => { if (pressTimer === -1) { e.stopImmediatePropagation(); pressTimer = 0; } }, true);
 $('#setup').addEventListener('close', () => {
   const v = $('#setup').returnValue;
@@ -254,9 +139,8 @@ $('#setup').addEventListener('close', () => {
     collectNow();
   }
 });
-document.querySelectorAll('#regions .chip').forEach(x => x.classList.toggle('on', x.dataset.r === S.region));
-markAiView();
-setInterval(() => { if (!document.hidden) load(true); }, 3 * 60e3);
+// 서버는 30분마다 새로 만들므로 화면은 5분마다 확인
+setInterval(() => { if (!document.hidden) load(true); }, 5 * 60e3);
 document.addEventListener('visibilitychange', () => { if (!document.hidden) load(false); });
 load(false);
 

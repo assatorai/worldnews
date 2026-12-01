@@ -16,7 +16,7 @@
 <link rel="manifest" href="manifest.webmanifest">
 <link rel="icon" href="icon-192.png">
 <link rel="apple-touch-icon" href="icon-192.png">
-<title>세계 속보</title>
+<title>G20 속보</title>
 <style>
 :root{
   --bg:#f6f7f9; --card:#fff; --ink:#14171c; --muted:#646b76; --line:#e3e6ea;
@@ -50,18 +50,12 @@ dialog input{width:100%;padding:11px 12px;border-radius:10px;border:1px solid va
   color:var(--ink);font:inherit;margin:6px 0}
 dialog .small{font-size:12px;color:var(--muted)}
 dialog .btns{display:flex;gap:6px;justify-content:flex-end;flex-wrap:wrap;margin-top:6px}
-.rows{max-width:1400px;margin:0 auto}
-.row{display:flex;gap:6px;overflow-x:auto;scrollbar-width:none;padding:8px 0 0}
-.row::-webkit-scrollbar{display:none}
 .chip{flex:none;border:0;background:var(--chip);border-radius:999px;padding:7px 13px;font-size:14px;min-height:36px}
 .chip.on{background:var(--chip-on);color:var(--chip-on-ink)}
-.chip.hot.on{background:var(--hot);color:#fff}
-#regions .chip{font-weight:600;font-size:15px;padding:8px 15px}
+.icon.now.on{background:var(--chip-on);color:var(--chip-on-ink)}
 .meta{color:var(--muted);font-size:12px;padding:8px 12px 0;max-width:1400px;margin:0 auto}
 main{padding:6px 12px calc(env(safe-area-inset-bottom) + 40px);max-width:1400px;margin:0 auto;
-  display:grid;grid-template-columns:1fr;gap:8px;align-items:start;
-  touch-action:pan-y;will-change:transform}   /* 세로 스크롤은 브라우저가, 좌우 밀기는 앱이 처리 */
-body{overflow-x:clip}   /* 밀 때 옆으로 삐져나온 부분 숨김 (세로 스크롤·고정 머리글은 그대로) */
+  display:grid;grid-template-columns:1fr;gap:8px;align-items:start}
 /* 폴드5 펼친 화면(내부 디스플레이)·태블릿: 2~3단 */
 @media (min-width:600px){ main{grid-template-columns:repeat(2,minmax(0,1fr));gap:10px}
   header,.meta,main{padding-left:16px;padding-right:16px} }
@@ -70,23 +64,10 @@ body{overflow-x:clip}   /* 밀 때 옆으로 삐져나온 부분 숨김 (세로 
 .when{display:flex;gap:6px;align-items:center;color:var(--muted);font-size:12px;margin-bottom:4px;flex-wrap:wrap}
 .badge{font-size:11px;font-weight:700;border-radius:5px;padding:1px 6px;background:var(--hot);color:#fff}
 .cat{font-size:11px;border-radius:5px;padding:1px 6px;background:var(--chip)}
-.src-name:before{content:"· "}
 .title{font-weight:600;font-size:16px;color:var(--ink);text-decoration:none;display:block;word-break:keep-all;overflow-wrap:anywhere}
 .title:active{opacity:.6}
-details{margin-top:6px}
-summary{color:var(--accent);font-size:13px;cursor:pointer;list-style:none;padding:4px 0}
-summary::-webkit-details-marker{display:none}
-.src{border-top:1px solid var(--line);padding:7px 0;font-size:13.5px;word-break:keep-all;overflow-wrap:anywhere}
-.src a{color:var(--ink);text-decoration:none}
-.src b{color:var(--muted);font-weight:600;margin-right:4px}
-.src time{color:var(--muted);font-size:12px;margin-left:4px}
-.hint{font-size:11.5px;color:var(--muted);padding:2px 0 4px}
+.src{color:var(--muted);font-size:12px;margin-top:4px}
 .rg{font-size:11px;font-weight:600;border-radius:5px;padding:1px 6px;background:var(--chip);color:var(--ink)}
-/* 전 지역 속보 화면: 지역 버튼은 흐리게 (누르면 그 지역으로 이동) */
-body.all-regions #regions .chip{opacity:.55}
-body.all-regions #regions .chip.on{background:var(--chip);color:inherit}
-.ai-only{display:none}
-body.ai-view .ai-only{display:inline-block}
 .more{grid-column:1/-1;text-align:center;color:var(--muted);font-size:13px;padding:16px 0}
 .orig{display:none;color:var(--muted);font-size:12.5px;margin-top:2px;overflow-wrap:anywhere}
 body.show-orig .orig{display:block}
@@ -98,29 +79,10 @@ body.show-orig .orig{display:block}
 <body>
 <header>
   <div class="top">
-    <h1>🌐 세계 속보</h1>
+    <h1>🌐 G20 속보</h1>
+    <button class="icon now" id="orig" aria-label="원문 제목 보기">원문</button>
     <button class="icon now" id="collect" aria-label="지금 새로 수집">⚡ 지금 수집</button>
     <button class="icon" id="refresh" aria-label="새로고침">↻</button>
-  </div>
-  <div class="rows">
-    <div class="row" id="regions">
-      <button class="chip on" data-r="kr">🇰🇷 한국</button>
-      <button class="chip" data-r="us">🇺🇸 미국</button>
-      <button class="chip" data-r="jp">🇯🇵 일본</button>
-      <button class="chip" data-r="eu">🇪🇺 유럽</button>
-      <button class="chip" data-r="cn">🇨🇳 중국</button>
-      <button class="chip" data-r="me">🌙 중동</button>
-      <button class="chip" data-r="ai">🤖 AI 기업</button>
-    </div>
-    <div class="row" id="filters">
-      <button class="chip hot" id="breaking">🔴 전 지역 속보</button>
-      <button class="chip" data-c="방송">방송</button>
-      <button class="chip" data-c="신문·통신">신문·통신</button>
-      <button class="chip" data-c="정부">정부</button>
-      <button class="chip" data-c="소셜">소셜</button>
-      <button class="chip ai-only" data-c="기업 발표">기업 발표</button>
-      <button class="chip" id="orig">원문 보기</button>
-    </div>
   </div>
 </header>
 <div class="meta" id="meta"></div>
@@ -147,6 +109,6 @@ body.show-orig .orig{display:block}
     </div>
   </form>
 </dialog>
-<script src="app.js?v=9"></script>
+<script src="app.js?v=11"></script>
 </body>
 </html>
