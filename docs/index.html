@@ -35,24 +35,17 @@ header{position:sticky;top:0;z-index:5;background:var(--bg);border-bottom:1px so
 .top{display:flex;align-items:center;gap:8px;max-width:1400px;margin:0 auto}
 h1{font-size:18px;margin:0;flex:1;letter-spacing:-.01em}
 button{font:inherit;color:inherit;cursor:pointer}
-.icon{border:1px solid var(--line);background:var(--card);border-radius:12px;min-width:44px;height:40px;font-size:18px}
-.icon.busy{animation:r 1s linear infinite}
-.icon.now{font-size:14px;font-weight:600;padding:0 12px}
-.icon.now.running{background:var(--hot);color:#fff;border-color:var(--hot)}
-dialog{border:1px solid var(--line);border-radius:16px;background:var(--card);color:var(--ink);
-  width:min(560px,calc(100vw - 24px));padding:16px 18px;max-height:calc(100vh - 40px)}
-dialog::backdrop{background:rgba(0,0,0,.5)}
-dialog h2{font-size:17px;margin:0 0 8px}
-dialog p,dialog li{font-size:14px;line-height:1.55}
-dialog ol{padding-left:20px;margin:8px 0}
-dialog a{color:var(--accent)}
-dialog input{width:100%;padding:11px 12px;border-radius:10px;border:1px solid var(--line);background:var(--bg);
-  color:var(--ink);font:inherit;margin:6px 0}
-dialog .small{font-size:12px;color:var(--muted)}
-dialog .btns{display:flex;gap:6px;justify-content:flex-end;flex-wrap:wrap;margin-top:6px}
-.chip{flex:none;border:0;background:var(--chip);border-radius:999px;padding:7px 13px;font-size:14px;min-height:36px}
-.chip.on{background:var(--chip-on);color:var(--chip-on-ink)}
-.icon.now.on{background:var(--chip-on);color:var(--chip-on-ink)}
+.tabs{display:flex;gap:6px;overflow-x:auto;max-width:1400px;margin:8px auto 0;padding-bottom:2px;
+  scrollbar-width:none;-webkit-overflow-scrolling:touch}
+.tabs::-webkit-scrollbar{display:none}
+.chip{flex:none;border:0;background:var(--chip);border-radius:999px;padding:7px 13px;font-size:14px;min-height:36px;white-space:nowrap}
+.chip.on{background:var(--chip-on);color:var(--chip-on-ink);font-weight:600}
+.search{display:flex;gap:6px;max-width:1400px;margin:8px auto 0}
+.search input{flex:1;min-width:0;height:40px;padding:0 14px;border-radius:999px;border:1px solid var(--line);
+  background:var(--card);color:var(--ink);font:inherit;font-size:15px;outline:none}
+.search input:focus{border-color:var(--accent)}
+.search button{flex:none;width:44px;height:40px;border-radius:999px;border:1px solid var(--line);background:var(--card);font-size:16px}
+.chip .n{font-size:11px;opacity:.65;margin-left:3px}
 .meta{color:var(--muted);font-size:12px;padding:8px 12px 0;max-width:1400px;margin:0 auto}
 main{padding:6px 12px calc(env(safe-area-inset-bottom) + 40px);max-width:1400px;margin:0 auto;
   display:grid;grid-template-columns:1fr;gap:8px;align-items:start}
@@ -69,8 +62,6 @@ main{padding:6px 12px calc(env(safe-area-inset-bottom) + 40px);max-width:1400px;
 .src{color:var(--muted);font-size:12px;margin-top:4px}
 .rg{font-size:11px;font-weight:600;border-radius:5px;padding:1px 6px;background:var(--chip);color:var(--ink)}
 .more{grid-column:1/-1;text-align:center;color:var(--muted);font-size:13px;padding:16px 0}
-.orig{display:none;color:var(--muted);font-size:12.5px;margin-top:2px;overflow-wrap:anywhere}
-body.show-orig .orig{display:block}
 .empty{color:var(--muted);text-align:center;padding:48px 0;grid-column:1/-1;line-height:1.8}
 .spin{display:inline-block;animation:r 1s linear infinite;font-size:22px}
 @keyframes r{to{transform:rotate(360deg)}}
@@ -80,35 +71,15 @@ body.show-orig .orig{display:block}
 <header>
   <div class="top">
     <h1>🌐 G20 속보</h1>
-    <button class="icon now" id="orig" aria-label="원문 제목 보기">원문</button>
-    <button class="icon now" id="collect" aria-label="지금 새로 수집">⚡ 지금 수집</button>
-    <button class="icon" id="refresh" aria-label="새로고침">↻</button>
   </div>
+  <nav class="tabs" id="tabs" role="tablist" aria-label="나라 선택"></nav>
+  <form class="search" id="search" action="https://www.google.com/search" method="get" target="_blank" role="search">
+    <input id="q" name="q" type="search" enterkeyhint="search" autocomplete="off" placeholder="Google 검색" aria-label="Google 검색">
+    <button type="submit" aria-label="검색">🔍</button>
+  </form>
 </header>
 <div class="meta" id="meta"></div>
 <main id="list"><div class="empty"><span class="spin">↻</span><br>불러오는 중…</div></main>
-
-<!-- '지금 수집' 버튼 처음 설정: GitHub 실행 권한 키(토큰) 입력 -->
-<dialog id="setup">
-  <form method="dialog">
-    <h2>⚡ 지금 수집 설정 (처음 한 번만)</h2>
-    <p>버튼을 누르면 GitHub에 "지금 바로 뉴스 수집"을 요청합니다. 이를 위해 이 저장소의 <b>실행 권한만 있는 키</b>가 필요합니다.</p>
-    <ol>
-      <li><a href="https://github.com/settings/personal-access-tokens/new" target="_blank" rel="noopener">GitHub 키 만들기 페이지</a> 열기 (로그인 필요)</li>
-      <li><b>Token name</b>: 세계속보 버튼 · <b>Expiration</b>: 원하는 기간</li>
-      <li><b>Repository access</b>: Only select repositories → <b id="repoName">worldnews</b></li>
-      <li><b>Permissions → Repositories → Actions</b>: <b>Read and write</b></li>
-      <li>맨 아래 <b>Generate token</b> → 나온 키(github_pat_…) 복사 → 아래에 붙여넣기</li>
-    </ol>
-    <input id="tokenInput" type="password" autocomplete="off" spellcheck="false" placeholder="github_pat_로 시작하는 키 붙여넣기">
-    <p class="small">키는 이 폰의 브라우저에만 저장되고 다른 곳으로 보내지지 않습니다(GitHub 제외). 이 키로는 이 저장소의 자동 실행만 할 수 있습니다.</p>
-    <div class="btns">
-      <button value="cancel" class="chip">취소</button>
-      <button id="tokenRemove" value="remove" class="chip">저장된 키 지우기</button>
-      <button id="tokenSave" value="save" class="chip on">저장하고 수집</button>
-    </div>
-  </form>
-</dialog>
-<script src="app.js?v=11"></script>
+<script src="app.js?v=13"></script>
 </body>
 </html>
