@@ -4,8 +4,8 @@
 G20 회원국(+EU·아프리카연합)의 대표 방송·신문·통신·금융 매체와 국회·국방 발표를 모아
   1) 스포츠·연예·문화·비기사 제외
   2) 같은 사건 묶기
-  3) 속보(속보 표시·여러 매체 보도·국회/국방 발표)를 골라 최신순 50개
-  4) 그 50개 헤드라인만 한국어로 번역 (번역은 cache에 저장해 재사용)
+  3) 나라별로 속보(속보 표시·여러 매체 보도·국회/국방 발표)와 주요 뉴스를 30개씩
+  4) 고른 헤드라인만 한국어로 번역 (번역은 cache에 저장해 재사용)
 한 뒤 docs/data/g20.json 으로 저장한다. 폰의 웹앱은 이 파일만 읽는다.
 
 표준 라이브러리만 사용:  python collector/collect.py
@@ -31,8 +31,7 @@ CACHE = os.path.join(ROOT, "collector", "cache", "translations.json")
 OUT = os.path.join(ROOT, "docs", "data")
 
 HOURS = 24            # 최근 24시간
-SHOW = 50             # 화면에 보일 속보 수
-PER_COUNTRY = 5       # 한 나라가 50개를 다 차지하지 않도록 나라별 최대 개수
+PER_COUNTRY = 30      # 나라별 탭에 보일 속보·주요 뉴스 수
 GN = "https://news.google.com/rss/search?q={q}+when:1d&{lang}"
 UA = "Mozilla/5.0 (Linux; Android 14) WorldNews/1.0"
 ACCEPT = "application/rss+xml, application/atom+xml, application/xml;q=0.9, text/xml;q=0.9, */*;q=0.8"
@@ -634,7 +633,7 @@ class Translator:
 OFFICIAL = {"국회", "국방"}
 
 
-OFFICIAL_MAX = 10     # 국회·국방 발표만으로 들어오는 소식 최대 개수 (나라마다 1개)
+OFFICIAL_PER_COUNTRY = 3   # 국회·국방 발표만으로 들어오는 소식 나라별 최대 개수
 # 정부·의회 사이트의 기사 아닌 페이지 (인터뷰 녹취·연설문·일정·통계·모병 홍보 등)
 OFFICIAL_JUNK_RE = re.compile(
     r"\b(interview|transcript|speech|remarks|symposium|doorstop|statistics|schedule|appearing in the|"
@@ -659,22 +658,20 @@ def tier(s, now):
 
 
 def pick(stories):
-    """중요한 순서(tier) → 최신순으로 고르되, 한 나라는 최대 PER_COUNTRY개. 고른 뒤 최신순 정렬."""
+    """나라마다 중요한 순서(tier) → 최신순으로 PER_COUNTRY개씩. 고른 뒤 최신순 정렬."""
     now = time.time()
-    chosen, per, official = [], {}, set()
+    chosen, per, official = [], {}, {}
     for s in sorted(stories, key=lambda s: (tier(s, now), -s["first"])):
         c = s["countries"][0]
         if per.get(c, 0) >= PER_COUNTRY:
             continue
         if official_only(s):
-            if (len(official) >= OFFICIAL_MAX or c in official
+            if (official.get(c, 0) >= OFFICIAL_PER_COUNTRY
                     or OFFICIAL_JUNK_RE.search(s["sources"][0]["title"])):
                 continue
-            official.add(c)
+            official[c] = official.get(c, 0) + 1
         per[c] = per.get(c, 0) + 1
         chosen.append(s)
-        if len(chosen) >= SHOW:
-            break
     return sorted(chosen, key=lambda s: s["first"], reverse=True)
 
 
@@ -713,7 +710,7 @@ def main():
         items += [i for i in res if now - HOURS * 3600 <= i["time"] <= now + 600]
 
     stories = pick(cluster(items))
-    # 번역은 화면에 보일 50개 헤드라인만
+    # 번역은 화면에 보일 헤드라인만 (나라별 30개)
     used = [s["sources"][0]["title"] for s in stories]
     tr = Translator()
     tr.translate(used)
