@@ -65,6 +65,12 @@ main{padding:6px 12px calc(env(safe-area-inset-bottom) + 40px);max-width:1400px;
 .empty{color:var(--muted);text-align:center;padding:48px 0;grid-column:1/-1;line-height:1.8}
 .spin{display:inline-block;animation:r 1s linear infinite;font-size:22px}
 @keyframes r{to{transform:rotate(360deg)}}
+main{touch-action:pan-y}
+.slide-l{animation:slideL .22s ease-out}
+.slide-r{animation:slideR .22s ease-out}
+@keyframes slideL{from{transform:translateX(40px);opacity:.3}to{transform:none;opacity:1}}
+@keyframes slideR{from{transform:translateX(-40px);opacity:.3}to{transform:none;opacity:1}}
+@media (prefers-reduced-motion:reduce){.slide-l,.slide-r{animation:none}}
 </style>
 </head>
 <body>
@@ -80,6 +86,6 @@ main{padding:6px 12px calc(env(safe-area-inset-bottom) + 40px);max-width:1400px;
 </header>
 <div class="meta" id="meta"></div>
 <main id="list"><div class="empty"><span class="spin">↻</span><br>불러오는 중…</div></main>
-<script src="app.js?v=13"></script>
+<script src="app.js?v=14"></script>
 </body>
 </html>

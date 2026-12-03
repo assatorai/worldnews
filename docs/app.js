@@ -72,15 +72,46 @@ function render(d) {
     기사를 한국어로 보려면 크롬 기사 화면에서 ⋮ → 번역 → '항상 번역'을 한 번 켜 두세요</div>`;
 }
 
-$('#tabs').addEventListener('click', e => {
-  const b = e.target.closest('button[data-c]');
-  if (!b || b.dataset.c === tab) return;
-  tab = b.dataset.c;
+function selectTab(c, dir) {
+  if (!c || c === tab) return;
+  tab = c;
   try { localStorage.setItem(TAB_KEY, tab); } catch (err) { /* 무시 */ }
   if (current) render(current);
-  b.scrollIntoView({inline: 'nearest', block: 'nearest'});
+  const b = $(`#tabs button[data-c="${CSS.escape(c)}"]`);
+  if (b) b.scrollIntoView({inline: 'center', block: 'nearest', behavior: 'smooth'});
   window.scrollTo(0, 0);
+  if (dir) {   // 스와이프 방향으로 살짝 밀려 들어오는 효과
+    const list = $('#list');
+    list.classList.remove('slide-l', 'slide-r');
+    void list.offsetWidth;
+    list.classList.add(dir > 0 ? 'slide-l' : 'slide-r');
+  }
+}
+
+$('#tabs').addEventListener('click', e => {
+  const b = e.target.closest('button[data-c]');
+  if (b) selectTab(b.dataset.c);
 });
+
+// 좌우 스와이프로 이웃 나라 탭으로 이동 (왼쪽으로 밀면 다음 나라, 오른쪽으로 밀면 이전 나라)
+let sx = 0, sy = 0, st0 = 0, swiping = false;
+const main = $('#list');
+main.addEventListener('touchstart', e => {
+  if (e.touches.length !== 1) { swiping = false; return; }
+  sx = e.touches[0].clientX; sy = e.touches[0].clientY; st0 = Date.now(); swiping = true;
+}, {passive: true});
+main.addEventListener('touchend', e => {
+  if (!swiping || !current) return;
+  swiping = false;
+  const t = e.changedTouches[0];
+  const dx = t.clientX - sx, dy = t.clientY - sy;
+  if (Math.abs(dx) < 60 || Math.abs(dx) < Math.abs(dy) * 1.5 || Date.now() - st0 > 800) return;
+  const codes = Object.keys(current.countries || {});
+  const i = codes.indexOf(tab);
+  const next = codes[i + (dx < 0 ? 1 : -1)];
+  selectTab(next, dx < 0 ? 1 : -1);
+}, {passive: true});
+main.addEventListener('touchcancel', () => { swiping = false; }, {passive: true});
 // 검색: Google 검색 결과를 크롬 새 탭으로 연다 (빈 검색어는 무시)
 $('#search').addEventListener('submit', e => {
   const q = $('#q').value.trim();
